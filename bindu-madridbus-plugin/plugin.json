@@ -1,0 +1,28 @@
+{
+  "id": "bindu-madridbus-plugin",
+  "name": "MAS-MadridBusTwin — Madrid Catastro 3D, Full EMT GTFS & Live Service Alerts BPR Plugin",
+  "version": "1.0.0",
+  "runtime": "bpr",
+  "in": [
+    "BatchIngestionTrigger",
+    "TransitPollTrigger",
+    "EMTSessionToken"
+  ],
+  "out": [
+    "BatchIngestionRun",
+    "BusLineCatalog",
+    "RawBusTelemetry",
+    "RawStopArrival",
+    "TransitAlertEvent"
+  ],
+  "capabilities": [
+    "timer:cron",
+    "error:event"
+  ],
+  "schedules": [
+    {
+      "cron": "0/20 * * * * *",
+      "trigger": "transit-poll-tick"
+    }
+  ]
+}

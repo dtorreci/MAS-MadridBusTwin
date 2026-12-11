@@ -1,0 +1,299 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"madridbus-tools/pkg/twinstate"
+)
+
+func BuildLatestVehiclesSQL() string {
+	return `WITH ranked_vehicles AS (
+  SELECT
+    "$when" AS updated_at,
+    "$producer" AS producer,
+    COALESCE(json_extract(raw_json, '$.fields.vehicle_id'), "$producer") AS vehicle_id,
+    COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+    COALESCE(json_extract(raw_json, '$.fields.line_label'), '') AS line_label,
+    COALESCE(json_extract(raw_json, '$.fields.direction'), '0') AS direction,
+    COALESCE(json_extract(raw_json, '$.fields.headsign'), '') AS headsign,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.latitude') AS REAL), 0.0) AS latitude,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.longitude') AS REAL), 0.0) AS longitude,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.bearing_deg') AS REAL), 0.0) AS bearing_deg,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.speed_kmh') AS REAL), 0.0) AS speed_kmh,
+    COALESCE(json_extract(raw_json, '$.fields.dwell_state'), 'MOVING') AS dwell_state,
+    COALESCE(json_extract(raw_json, '$.fields.current_stop_id'), '') AS current_stop_id,
+    COALESCE(json_extract(raw_json, '$.fields.current_stop_name'), '') AS current_stop_name,
+    COALESCE(json_extract(raw_json, '$.fields.next_stop_id'), '') AS next_stop_id,
+    COALESCE(json_extract(raw_json, '$.fields.next_stop_name'), '') AS next_stop_name,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.eta_next_stop_sec') AS INTEGER), 0) AS eta_next_stop_sec,
+    COALESCE(json_extract(raw_json, '$.fields.telemetry_source'), 'GTFS_SCHEDULE_TWIN') AS telemetry_source,
+    ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(json_extract(raw_json, '$.fields.vehicle_id'), "$producer")
+      ORDER BY datetime("$when") DESC, "$when" DESC
+    ) AS rn
+  FROM v_messages
+  WHERE "$type" = 'BusVehicleTwin'
+    AND datetime("$when") >= datetime('now', '-10 minutes')
+)
+SELECT updated_at, producer, vehicle_id, line_id, line_label, direction, headsign,
+  latitude, longitude, bearing_deg, speed_kmh, dwell_state,
+  current_stop_id, current_stop_name, next_stop_id, next_stop_name,
+  eta_next_stop_sec, telemetry_source
+FROM ranked_vehicles
+WHERE rn = 1
+ORDER BY datetime(updated_at) DESC
+LIMIT 300`
+}
+
+func BuildLatestArrivalsSQL() string {
+	return `WITH ranked_arrivals AS (
+  SELECT
+    "$when" AS updated_at,
+    "$producer" AS producer,
+    COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') AS stop_id,
+    COALESCE(json_extract(raw_json, '$.fields.stop_name'), '') AS stop_name,
+    COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+    COALESCE(json_extract(raw_json, '$.fields.line_label'), '') AS line_label,
+    COALESCE(json_extract(raw_json, '$.fields.destination'), '') AS destination,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.estimate_arrive_sec') AS INTEGER), 0) AS estimate_arrive_sec,
+    COALESCE(CAST(json_extract(raw_json, '$.fields.distance_bus_m') AS INTEGER), 0) AS distance_bus_m,
+    COALESCE(json_extract(raw_json, '$.fields.vehicle_id'), '') AS vehicle_id,
+    COALESCE(json_extract(raw_json, '$.fields.telemetry_source'), 'GTFS_SCHEDULE_TWIN') AS telemetry_source,
+    ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') || ':' || COALESCE(json_extract(raw_json, '$.fields.line_id'), '')
+      ORDER BY datetime("$when") DESC, "$when" DESC
+    ) AS rn
+  FROM v_messages
+  WHERE "$type" = 'BusStopArrival'
+    AND datetime("$when") >= datetime('now', '-10 minutes')
+)
+SELECT updated_at, producer, stop_id, stop_name, line_id, line_label, destination,
+  estimate_arrive_sec, distance_bus_m, vehicle_id, telemetry_source
+FROM ranked_arrivals
+WHERE rn = 1
+ORDER BY datetime(updated_at) DESC
+LIMIT 300`
+}
+
+func BuildLatestAlertsSQL() string {
+	return `SELECT
+  "$when" AS created_at,
+  COALESCE(json_extract(raw_json, '$.fields.alert_id'), '') AS alert_id,
+  COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+  COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') AS stop_id,
+  COALESCE(json_extract(raw_json, '$.fields.severity'), 'INFO') AS severity,
+  COALESCE(json_extract(raw_json, '$.fields.alert_type'), 'SERVICE_ALERT') AS alert_type,
+  COALESCE(json_extract(raw_json, '$.fields.title'), '') AS title,
+  COALESCE(json_extract(raw_json, '$.fields.description'), '') AS description,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.notify_whatsapp') AS INTEGER), 0) AS notify_whatsapp
+FROM v_messages
+WHERE "$type" = 'TransitAlertEvent'
+ORDER BY datetime("$when") DESC
+LIMIT 50`
+}
+
+func BuildLatestBatchRunsSQL() string {
+	return `SELECT
+  "$when" AS completed_at,
+  COALESCE(json_extract(raw_json, '$.fields.run_id'), '') AS run_id,
+  COALESCE(json_extract(raw_json, '$.fields.status'), '') AS status,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.buildings_count') AS INTEGER), 0) AS buildings_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.building_tiles_count') AS INTEGER), 0) AS building_tiles_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.gtfs_lines_count') AS INTEGER), 0) AS gtfs_lines_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.gtfs_stops_count') AS INTEGER), 0) AS gtfs_stops_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.gtfs_shapes_count') AS INTEGER), 0) AS gtfs_shapes_count,
+  COALESCE(json_extract(raw_json, '$.fields.artifacts_dir'), '') AS artifacts_dir,
+  COALESCE(json_extract(raw_json, '$.fields.catastro_source'), '') AS catastro_source,
+  COALESCE(json_extract(raw_json, '$.fields.gtfs_source'), '') AS gtfs_source,
+  COALESCE(json_extract(raw_json, '$.fields.error_detail'), '') AS error_detail
+FROM v_messages
+WHERE "$type" = 'BatchIngestionRun'
+ORDER BY datetime("$when") DESC
+LIMIT 20`
+}
+
+func BuildLatestWhatsAppAuditsSQL() string {
+	return `SELECT
+  "$when" AS timestamp,
+  COALESCE(json_extract(raw_json, '$.fields.status'), '') AS status,
+  COALESCE(json_extract(raw_json, '$.fields.recipient'), '') AS recipient,
+  COALESCE(json_extract(raw_json, '$.fields.phone_number'), '') AS phone_number,
+  COALESCE(json_extract(raw_json, '$.fields.language'), '') AS language,
+  COALESCE(json_extract(raw_json, '$.fields.message_id'), '') AS message_id,
+  COALESCE(json_extract(raw_json, '$.fields.epc_hex'), '') AS epc_hex,
+  COALESCE(json_extract(raw_json, '$.fields.error_message'), '') AS error_message
+FROM v_messages
+WHERE "$type" = 'SendWhatsAppResult'
+  AND (
+    json_extract(raw_json, '$.fields.phone_number') = '[Phone-here]'
+    OR json_extract(raw_json, '$.fields.epc_hex') LIKE '%:%:%'
+  )
+ORDER BY datetime("$when") DESC
+LIMIT 30`
+}
+
+func decodeVehiclesRows(rows []map[string]any) []twinstate.VehicleTwin {
+	out := make([]twinstate.VehicleTwin, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		vid := asString(r["vehicle_id"])
+		if vid == "" || seen[vid] {
+			continue
+		}
+		seen[vid] = true
+		out = append(out, twinstate.VehicleTwin{
+			VehicleID:       vid,
+			LineID:          asString(r["line_id"]),
+			LineLabel:       asString(r["line_label"]),
+			Direction:       asString(r["direction"]),
+			Headsign:        asString(r["headsign"]),
+			Latitude:        asFloat(r["latitude"]),
+			Longitude:       asFloat(r["longitude"]),
+			BearingDeg:      asFloat(r["bearing_deg"]),
+			SpeedKMH:        asFloat(r["speed_kmh"]),
+			DwellState:      asString(r["dwell_state"]),
+			CurrentStopID:   asString(r["current_stop_id"]),
+			CurrentStopName: asString(r["current_stop_name"]),
+			NextStopID:      asString(r["next_stop_id"]),
+			NextStopName:    asString(r["next_stop_name"]),
+			ETANextStopSec:  asInt(r["eta_next_stop_sec"]),
+			TelemetrySource: asString(r["telemetry_source"]),
+			UpdatedAt:       asString(r["updated_at"]),
+		})
+	}
+	return out
+}
+
+func decodeArrivalsRows(rows []map[string]any) []twinstate.StopArrival {
+	out := make([]twinstate.StopArrival, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		sid := asString(r["stop_id"])
+		lid := asString(r["line_id"])
+		vid := asString(r["vehicle_id"])
+		if sid == "" || lid == "" {
+			continue
+		}
+		key := sid + ":" + lid
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, twinstate.StopArrival{
+			StopID:            sid,
+			StopName:          asString(r["stop_name"]),
+			LineID:            lid,
+			LineLabel:         asString(r["line_label"]),
+			Destination:       asString(r["destination"]),
+			EstimateArriveSec: asInt(r["estimate_arrive_sec"]),
+			DistanceBusM:      asInt(r["distance_bus_m"]),
+			VehicleID:         vid,
+			TelemetrySource:   asString(r["telemetry_source"]),
+			UpdatedAt:         asString(r["updated_at"]),
+		})
+	}
+	return out
+}
+
+func decodeAlertsRows(rows []map[string]any) []twinstate.TransitAlert {
+	out := make([]twinstate.TransitAlert, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, twinstate.TransitAlert{
+			AlertID:        asString(r["alert_id"]),
+			LineID:         asString(r["line_id"]),
+			StopID:         asString(r["stop_id"]),
+			Severity:       asString(r["severity"]),
+			AlertType:      asString(r["alert_type"]),
+			Title:          asString(r["title"]),
+			Description:    asString(r["description"]),
+			NotifyWhatsApp: asInt(r["notify_whatsapp"]) != 0 || strings.EqualFold(asString(r["notify_whatsapp"]), "true"),
+			CreatedAt:      asString(r["created_at"]),
+		})
+	}
+	return out
+}
+
+func decodeBatchRunsRows(rows []map[string]any) []twinstate.BatchIngestionRun {
+	out := make([]twinstate.BatchIngestionRun, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, twinstate.BatchIngestionRun{
+			RunID:              asString(r["run_id"]),
+			Status:             asString(r["status"]),
+			BuildingsCount:     asInt(r["buildings_count"]),
+			BuildingTilesCount: asInt(r["building_tiles_count"]),
+			GTFSLinesCount:     asInt(r["gtfs_lines_count"]),
+			GTFSStopsCount:     asInt(r["gtfs_stops_count"]),
+			GTFSShapesCount:    asInt(r["gtfs_shapes_count"]),
+			ArtifactsDir:       asString(r["artifacts_dir"]),
+			CatastroSource:     asString(r["catastro_source"]),
+			GTFSSource:         asString(r["gtfs_source"]),
+			ErrorDetail:        asString(r["error_detail"]),
+			CompletedAt:        asString(r["completed_at"]),
+		})
+	}
+	return out
+}
+
+func decodeWhatsAppAuditsRows(rows []map[string]any) []twinstate.WhatsAppAudit {
+	out := make([]twinstate.WhatsAppAudit, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, twinstate.WhatsAppAudit{
+			Status:       asString(r["status"]),
+			Recipient:    asString(r["recipient"]),
+			PhoneNumber:  asString(r["phone_number"]),
+			Language:     asString(r["language"]),
+			MessageID:    asString(r["message_id"]),
+			EPC:          asString(r["epc_hex"]),
+			ErrorMessage: asString(r["error_message"]),
+			Timestamp:    asString(r["timestamp"]),
+		})
+	}
+	return out
+}
+
+func asString(v any) string {
+	if v == nil {
+		return ""
+	}
+	s := strings.TrimSpace(fmt.Sprint(v))
+	if s == "<nil>" {
+		return ""
+	}
+	return s
+}
+
+func asInt(v any) int {
+	switch tv := v.(type) {
+	case int:
+		return tv
+	case int64:
+		return int(tv)
+	case float64:
+		return int(tv)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(tv))
+		return n
+	default:
+		return 0
+	}
+}
+
+func asFloat(v any) float64 {
+	switch tv := v.(type) {
+	case float64:
+		return tv
+	case float32:
+		return float64(tv)
+	case int:
+		return float64(tv)
+	case int64:
+		return float64(tv)
+	case string:
+		f, _ := strconv.ParseFloat(strings.TrimSpace(tv), 64)
+		return f
+	default:
+		return 0
+	}
+}

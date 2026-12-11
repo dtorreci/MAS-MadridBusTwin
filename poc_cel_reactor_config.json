@@ -1,0 +1,96 @@
+{
+  "$type": "CELReactorSet",
+  "$node-dest": "root",
+  "$group": "mesh",
+  "$producer": "root",
+  "$user": "admin",
+  "$when": "2026-12-11T10:35:00Z",
+  "fields": {
+    "gateway_node_id": "root",
+    "reactors": [
+      {
+        "reactor_id": "madridbus-vehicle-twin-materializer",
+        "input_message_type": "RawBusTelemetry",
+        "cron": "",
+        "trigger_condition": "has(payload.vehicle_id) && string(payload.vehicle_id).trim() != '' && has(payload.line_id) && string(payload.line_id).trim() != ''",
+        "context_query": "",
+        "output_message_type": "BusVehicleTwin",
+        "transformation_expression": {
+          "$producer": "string(payload.vehicle_id).trim()",
+          "vehicle_id": "string(payload.vehicle_id).trim()",
+          "line_id": "string(payload.line_id).trim()",
+          "line_label": "has(payload.line_label) && string(payload.line_label).trim() != '' ? string(payload.line_label).trim() : string(payload.line_id).trim()",
+          "direction": "has(payload.direction) ? string(payload.direction) : '0'",
+          "headsign": "has(payload.headsign) ? string(payload.headsign) : ''",
+          "latitude": "double(payload.latitude)",
+          "longitude": "double(payload.longitude)",
+          "bearing_deg": "has(payload.bearing_deg) ? double(payload.bearing_deg) : 0.0",
+          "speed_kmh": "has(payload.speed_kmh) ? double(payload.speed_kmh) : 0.0",
+          "dwell_state": "has(payload.dwell_state) && string(payload.dwell_state) in ['MOVING', 'DWELLING_AT_STOP', 'DEPARTING'] ? string(payload.dwell_state) : 'MOVING'",
+          "current_stop_id": "has(payload.current_stop_id) ? string(payload.current_stop_id) : ''",
+          "current_stop_name": "has(payload.current_stop_name) ? string(payload.current_stop_name) : ''",
+          "next_stop_id": "has(payload.next_stop_id) ? string(payload.next_stop_id) : ''",
+          "next_stop_name": "has(payload.next_stop_name) ? string(payload.next_stop_name) : ''",
+          "eta_next_stop_sec": "has(payload.eta_next_stop_sec) ? int(payload.eta_next_stop_sec) : 0",
+          "telemetry_source": "has(payload.telemetry_source) && string(payload.telemetry_source) in ['LIVE_EMT_API', 'GTFS_SCHEDULE_TWIN'] ? string(payload.telemetry_source) : 'GTFS_SCHEDULE_TWIN'",
+          "updated_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
+        }
+      },
+      {
+        "reactor_id": "madridbus-arrival-twin-materializer",
+        "input_message_type": "RawStopArrival",
+        "cron": "",
+        "trigger_condition": "has(payload.stop_id) && string(payload.stop_id).trim() != '' && has(payload.line_id) && string(payload.line_id).trim() != ''",
+        "context_query": "",
+        "output_message_type": "BusStopArrival",
+        "transformation_expression": {
+          "$producer": "string(payload.stop_id).trim() + ':' + string(payload.line_id).trim()",
+          "stop_id": "string(payload.stop_id).trim()",
+          "stop_name": "has(payload.stop_name) ? string(payload.stop_name) : ''",
+          "line_id": "string(payload.line_id).trim()",
+          "line_label": "has(payload.line_label) && string(payload.line_label).trim() != '' ? string(payload.line_label).trim() : string(payload.line_id).trim()",
+          "destination": "has(payload.destination) ? string(payload.destination) : ''",
+          "estimate_arrive_sec": "int(payload.estimate_arrive_sec)",
+          "distance_bus_m": "has(payload.distance_bus_m) ? int(payload.distance_bus_m) : 0",
+          "vehicle_id": "has(payload.vehicle_id) ? string(payload.vehicle_id) : ''",
+          "telemetry_source": "has(payload.telemetry_source) && string(payload.telemetry_source) in ['LIVE_EMT_API', 'GTFS_SCHEDULE_TWIN'] ? string(payload.telemetry_source) : 'GTFS_SCHEDULE_TWIN'",
+          "updated_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
+        }
+      },
+      {
+        "reactor_id": "madridbus-delay-alert-detector",
+        "input_message_type": "RawStopArrival",
+        "cron": "",
+        "context_query": "SELECT COALESCE(json_extract(raw_json, '$.fields.line_id'), '') || ':' || COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') AS alert_key, json_extract(raw_json, '$.fields.line_id') AS line_id, json_extract(raw_json, '$.fields.stop_id') AS stop_id, \"$when\" AS created_at FROM v_messages WHERE \"$type\" = 'TransitAlertEvent' AND json_extract(raw_json, '$.fields.alert_type') = 'DELAY' AND datetime(\"$when\") >= datetime('now', '-30 minutes') ORDER BY datetime(\"$when\") DESC LIMIT 200",
+        "trigger_condition": "has(payload.line_id) && string(payload.line_id).trim() != '' && has(payload.stop_id) && string(payload.stop_id).trim() != '' && has(payload.estimate_arrive_sec) && int(payload.estimate_arrive_sec) >= 2400 && (!has(db.rows) || !dyn(db.rows).exists(r, has(r.fields.alert_key) && string(r.fields.alert_key) == (string(payload.line_id) + ':' + string(payload.stop_id))))",
+        "output_message_type": "TransitAlertEvent",
+        "transformation_expression": {
+          "$producer": "string(payload.line_id) + ':' + string(payload.stop_id) + ':DELAY'",
+          "alert_id": "'delay-' + string(payload.line_id) + '-' + string(payload.stop_id) + '-' + now()",
+          "line_id": "string(payload.line_id)",
+          "stop_id": "string(payload.stop_id)",
+          "severity": "int(payload.estimate_arrive_sec) >= 3600 ? 'CRITICAL' : 'WARNING'",
+          "alert_type": "'DELAY'",
+          "title": "'EMT Line ' + (has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)) + ' Severe Delay at Stop ' + string(payload.stop_id)",
+          "description": "'Estimated arrival at ' + (has(payload.stop_name) && string(payload.stop_name) != '' ? string(payload.stop_name) : ('Stop ' + string(payload.stop_id))) + ' is ' + string(int(payload.estimate_arrive_sec) / 60) + ' min (' + string(int(payload.estimate_arrive_sec)) + 's) via ' + string(payload.telemetry_source) + '.'",
+          "notify_whatsapp": "false",
+          "created_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
+        }
+      },
+      {
+        "reactor_id": "madridbus-whatsapp-alert-bridge",
+        "input_message_type": "TransitAlertEvent",
+        "cron": "",
+        "trigger_condition": "has(payload.notify_whatsapp) && bool(payload.notify_whatsapp) && has(payload.severity) && string(payload.severity) in ['WARNING', 'CRITICAL']",
+        "context_query": "",
+        "output_message_type": "SendWhatsAppRequest",
+        "transformation_expression": {
+          "phone_number": "'[Phone-here]'",
+          "message_text": "'🚌 [MAS-MadridBusTwin | ' + string(payload.severity) + '] ' + string(payload.title) + '\\n• Line: ' + string(payload.line_id) + (has(payload.stop_id) && string(payload.stop_id) != '' ? (' | Stop: ' + string(payload.stop_id)) : '') + '\\n• Type: ' + string(payload.alert_type) + '\\n• Detail: ' + string(payload.description)",
+          "epc_hex": "string(payload.line_id) + ':' + (has(payload.stop_id) ? string(payload.stop_id) : '') + ':' + string(payload.alert_type)",
+          "timestamp": "has(payload.created_at) && string(payload.created_at) != '' ? string(payload.created_at) : now()"
+        }
+      }
+    ]
+  }
+}

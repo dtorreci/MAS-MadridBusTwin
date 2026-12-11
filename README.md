@@ -1,0 +1,95 @@
+# MAS-MadridBusTwin — 3D Live Digital Twin for Madrid & EMT Bus Network
+
+[![Bindu Fabric](https://img.shields.io/badge/Bindu%20Fabric-v0.52.520-0f766e.svg)](#)
+[![Core](https://img.shields.io/badge/Core-Pure%20Go%20Stdlib-1d4ed8.svg)](#)
+[![Coverage](https://img.shields.io/badge/Madrid-811k%20Catastro%203D%20%2B%20238%20EMT%20Lines-15803d.svg)](#)
+[![ISO Conformance](https://img.shields.io/badge/ISO%2FIEC-6%2F6%20Conformant-0369a1.svg)](./docs/LIVE_ISO_AUDIT_REPORT.md)
+
+**A declarative, event-driven 3D Digital Twin Multi-Agent System built on Bindu (`v0.52.520`) covering 100% of Madrid capital's Catastro INSPIRE 3D buildings (`811,691` buildings across `481` spatial tiles) and all `238` EMT Madrid bus lines (`4,939` stops), with a self-hosted OpenStreetMap + MapLibre GL JS + deck.gl 3D viewer and real-time EMT MobilityLabs integration.**
+
+> **ISO/IEC Conformance:** See [`docs/LIVE_ISO_AUDIT_REPORT.md`](./docs/LIVE_ISO_AUDIT_REPORT.md) for the automated `bindu-studio iso audit` conformance dossier.
+
+---
+
+## 1. Overview
+
+`MAS-MadridBusTwin` replaces monolithic offline batch workflows with a real-time, event-driven Bindu Multi-Agent System:
+
+- **Full-City 3D Catastro Ingestion (`28900-MADRID`):** Pure-Go streaming GML parser (`archive/zip` + `encoding/xml` + `EPSG:25830 → WGS84`) transforming Spain's official Catastro INSPIRE 3D dataset (`A.ES.SDGC.BU.28900.zip`) into `481` spatial grid tiles under `data/artifacts/buildings_tiles/` served on demand outside the SQLite message ledger.
+- **Complete EMT Madrid Transit Network & Live Telemetry:** Parses `transitEMT.zip` (`238` lines including *Búho* `N*` and `C1`/`C2`, `4,939` stops, `474` shapes, `35,374` trips), fuses live GTFS-RT `servicealerts/proto` (pure-Go protobuf wire decoder) with MobilityLabs OpenAPI v2/v3 arrivals (`LIVE_EMT_API`) on a 20-second cadence, and drives a deterministic stop-dwell state machine (`MOVING` → `DWELLING_AT_STOP` → `DEPARTING`).
+- **Bounded Digital Twins (Zero Unbounded Ledger Growth):** `bindu-madridbus-plugin` emits ephemeral `RawBusTelemetry` and `RawStopArrival` (`persist: false`), materialized in sub-millisecond CEL reactors into bounded `BusVehicleTwin` (`retentionMode: count`, `100`) and `BusStopArrival` (`retentionMode: count`, `40`) Digital Twins — keeping disk footprint minimal with zero audit warnings.
+- **Self-Hosted 3D WebGL Viewer & BFF Gateway (`127.0.0.1:8789`):** `madridbus-gateway` isolates Bindu credentials and SQL endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** (BSD-3-Clause) and **deck.gl `9.0.35`** (MIT) locally with SRI SHA-384 hashes and strict `script-src 'self'` CSP over **OpenStreetMap / OpenFreeMap** (ODbL), supports `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, multi-line filters, saved-stop ETAs, and a `--public-readonly` mode (storing visitor stops in browser `localStorage` and blocking write endpoints) for safe public exposure via Cloudflare Tunnel.
+- **Optional WhatsApp Alert Bridge:** Declarative CEL delay detector (`>= 40 min` with 30-minute SQL cooldown) and WhatsApp notification bridge configurable to your target recipient (`[Phone-here]`, disabled by default with `notify_whatsapp: false`).
+
+---
+
+## 2. Repository Layout
+
+| Path | Bindu Level / Role | Description |
+| :--- | :--- | :--- |
+| [`docs/LIVE_ISO_AUDIT_REPORT.md`](./docs/LIVE_ISO_AUDIT_REPORT.md) | Conformance | Automated `bindu-studio iso audit` dossier (IEC 62443-4-1/4-2, ISO/IEC 25010, 42001, 27001, ISO 19111). |
+| [`poc_message_types.json`](./poc_message_types.json) | Level 0 — Schemas | Ephemeral `RawBusTelemetry` / `RawStopArrival` (`persist: false`) + bounded `BusVehicleTwin` (`count=100`), `BusStopArrival` (`count=40`), `EMTSessionToken` (`persist: false`), `TransitAlertEvent`, `BatchIngestionRun`, `BusLineCatalog`. |
+| [`poc_cel_reactor_config.json`](./poc_cel_reactor_config.json) | Level 2 — CEL | Twin materializers (`madridbus-vehicle-twin-materializer`, `madridbus-arrival-twin-materializer`), 30-min SQL cooldown delay detector, and optional WhatsApp alert bridge. |
+| [`poc_rest_reactor_config.json`](./poc_rest_reactor_config.json) | Level 2 — REST | MobilityLabs OpenAPI v3 scheduled login (`cron: 0 */5 * * * *`, `secret('EMT_EMAIL')`/`secret('EMT_PASSWORD')`) & v2 stop arrivals reactor. |
+| [`poc_dashboards.json`](./poc_dashboards.json) | Level 2 — Console | 5 native Bindu Console dashboards (2D fleet map on `BusVehicleTwin`, live fleet, stop arrivals, batch runs, and alert audit). |
+| [`solution.json`](./solution.json) | Level 3 — Manifest | Declarative `MASSolutionSet` (`madrid-bus-twin-mas@1.1.0`). |
+| [`deploy_mas_solution.sh`](./deploy_mas_solution.sh) | Level 4 — Ops | Isolated `--dry-run` preflight sandbox + non-destructive `* merge --yes` deployment. |
+| [`bindu-madridbus-plugin/`](./bindu-madridbus-plugin) | Level 2 — Go BPR | Pure-Go stdlib + `bindunet/sdk` BPR plugin (Catastro 3D tiling, EMT GTFS catalog, GTFS-RT protobuf service alerts, 20s live twin ticker). |
+| [`tools/`](./tools) | BFF Gateway & Tests | Pure-Go stdlib `bindumqtt`, `twinstate`, `madridbus-gateway` (`127.0.0.1:8789`) with embedded 3D viewer, `--public-readonly` mode, systemd installer, and headless Chrome CDP E2E tests. |
+
+---
+
+## 3. Quick Start & Deployment
+
+### Step 1 — Offline Validation & Unit Tests
+```bash
+# Full offline Bindu preflight gate (isolated temp --base-dir sandbox)
+./deploy_mas_solution.sh --dry-run
+
+# Go race tests (BPR plugin + BFF gateway)
+(cd bindu-madridbus-plugin && go test -race -count=1 ./...)
+(cd tools && go test -race -count=1 ./pkg/... ./cmd/...)
+
+# Vulnerability & ISO conformance audits
+bindu-studio security audit --dir ./bindu-madridbus-plugin
+bindu-studio security audit --dir ./tools
+bindu-studio iso audit --base-dir .
+```
+
+### Step 2 — Configure EMT MobilityLabs Secrets (Encrypted Vault)
+Store your MobilityLabs credentials inside Bindu's encrypted vault via stdin (never in plaintext files):
+```bash
+printf '%s' '<EMT_EMAIL>' | bindu-studio secrets set EMT_EMAIL --stdin --yes
+printf '%s' '<EMT_PASSWORD>' | bindu-studio secrets set EMT_PASSWORD --stdin --yes
+bindu-studio secrets validate --json
+```
+*(Without `EMT_*` secrets, `deploy_mas_solution.sh` skips merging `poc_rest_reactor_config.json` and the digital twin runs in `GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS` mode using schedule interpolation + keyless `servicealerts/proto`.)*
+
+### Step 3 — Deploy MAS Solution to `bindu-root`
+```bash
+./deploy_mas_solution.sh --auth <user:pass> --yes
+```
+
+### Step 4 — Install & Start the BFF Gateway & 3D Viewer (`127.0.0.1:8789`)
+```bash
+./tools/scripts/install_gateway_service.sh
+```
+This script builds `madridbus-gateway`, exports Bindu's Root CA via `bindu-studio tls export-ca`, provisions a least-privilege `madridbus-gw` (`role: application`) user, and starts `madridbus-gateway.service` in `--public-readonly` mode on `http://127.0.0.1:8789`.
+
+### Step 5 — Verify Live Health
+```bash
+bindu-studio plugin list --auth <user:pass>
+bindu-studio solution list --auth <user:pass>
+bindu-studio message-samples export --types BusVehicleTwin,BusStopArrival --auth <user:pass> | head -n 30
+curl -fsS http://127.0.0.1:8789/healthz
+```
+Open **`http://127.0.0.1:8789/`** (or your Cloudflare Tunnel hostname pointing to `http://127.0.0.1:8789`) in your browser to explore Madrid's live 3D bus digital twin.
+
+---
+
+## 4. Attribution & Open-Source Licenses
+
+- **Map data:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL 1.0), vector tiles via [OpenFreeMap](https://openfreemap.org/).
+- **3D buildings:** Dirección General del Catastro — INSPIRE `28900-MADRID`.
+- **Transit data:** EMT Madrid MobilityLabs & CRTM Open Data (GTFS / GTFS-RT).
+- **Frontend rendering:** [MapLibre GL JS](https://maplibre.org/) `4.7.1` (BSD-3-Clause) and [deck.gl](https://deck.gl/) `9.0.35` (MIT), self-hosted with SRI SHA-384 verification.

@@ -1,0 +1,167 @@
+{
+  "dashboards": [
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-fleet-geolocagram",
+      "$id": "madridbus-fleet-geolocagram",
+      "fields": {
+        "id": "madridbus-fleet-geolocagram",
+        "name": "\ud83d\uddfa\ufe0f MAS-MadridBusTwin \u2014 EMT Fleet Geo-Locagram Map",
+        "query": {
+          "sql": "WITH ranked AS (SELECT json_extract(raw_json, '$.fields.vehicle_id') AS vehicle_id, \"$when\" AS timestamp, 'EMT ' || COALESCE(NULLIF(json_extract(raw_json, '$.fields.line_label'), ''), json_extract(raw_json, '$.fields.line_id')) || ' | Bus ' || json_extract(raw_json, '$.fields.vehicle_id') || ' [' || COALESCE(json_extract(raw_json, '$.fields.dwell_state'), 'MOVING') || ' @ ' || ROUND(COALESCE(CAST(json_extract(raw_json, '$.fields.speed_kmh') AS REAL), 0.0), 1) || ' km/h]' || CASE WHEN COALESCE(json_extract(raw_json, '$.fields.next_stop_name'), '') != '' THEN ' -> ' || json_extract(raw_json, '$.fields.next_stop_name') ELSE '' END AS summary, CASE WHEN json_extract(raw_json, '$.fields.dwell_state') = 'DWELLING_AT_STOP' THEN '#f59e0b' WHEN json_extract(raw_json, '$.fields.telemetry_source') = 'LIVE_EMT_API' THEN '#10b981' ELSE '#0284c7' END AS status_color, CAST(json_extract(raw_json, '$.fields.longitude') AS REAL) AS longitude, CAST(json_extract(raw_json, '$.fields.latitude') AS REAL) AS latitude, ROW_NUMBER() OVER (PARTITION BY json_extract(raw_json, '$.fields.vehicle_id') ORDER BY datetime(\"$when\") DESC) AS rn FROM v_messages WHERE \"$type\" = 'BusVehicleTwin' AND datetime(\"$when\") >= datetime('now', '-10 minutes')) SELECT timestamp, vehicle_id, summary, status_color, longitude, latitude FROM ranked WHERE rn = 1 AND longitude IS NOT NULL AND latitude IS NOT NULL AND (longitude != 0.0 OR latitude != 0.0) LIMIT 250"
+        },
+        "labels": {
+          "timestamp": "Updated At",
+          "vehicle_id": "Bus Vehicle ID",
+          "summary": "Line & Dwell Status",
+          "status_color": "Marker Color",
+          "longitude": "Longitude (WGS84)",
+          "latitude": "Latitude (WGS84)"
+        },
+        "view": {
+          "type": "map",
+          "title": "Geo-Locagram \u2014 Madrid EMT Fleet Spatial Positions",
+          "chart_type": "map",
+          "x": "longitude",
+          "y": [
+            "latitude"
+          ]
+        }
+      }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-live-fleet",
+      "$id": "madridbus-live-fleet",
+      "fields": {
+        "id": "madridbus-live-fleet",
+        "name": "\ud83d\ude8c MAS-MadridBusTwin \u2014 Live EMT Bus Digital Twins",
+        "query": {
+          "sql": "WITH latest_fleet AS (SELECT \"$when\" AS seen_at, json_extract(raw_json, '$.fields.vehicle_id') AS vehicle_id, json_extract(raw_json, '$.fields.line_label') AS line_label, json_extract(raw_json, '$.fields.headsign') AS headsign, json_extract(raw_json, '$.fields.dwell_state') AS dwell_state, ROUND(CAST(json_extract(raw_json, '$.fields.speed_kmh') AS REAL), 1) AS speed_kmh, json_extract(raw_json, '$.fields.next_stop_name') AS next_stop_name, CAST(json_extract(raw_json, '$.fields.eta_next_stop_sec') AS INTEGER) AS eta_sec, json_extract(raw_json, '$.fields.telemetry_source') AS telemetry_source, json_extract(raw_json, '$.fields.updated_at') AS updated_at, ROW_NUMBER() OVER (PARTITION BY json_extract(raw_json, '$.fields.vehicle_id') ORDER BY datetime(\"$when\") DESC) AS rn FROM v_messages WHERE \"$type\" = 'BusVehicleTwin' AND datetime(\"$when\") >= datetime('now', '-10 minutes')) SELECT updated_at, vehicle_id, line_label, headsign, dwell_state, speed_kmh, next_stop_name, eta_sec, telemetry_source FROM latest_fleet WHERE rn = 1 ORDER BY updated_at DESC LIMIT 150"
+        },
+        "labels": {
+          "updated_at": "Updated At",
+          "vehicle_id": "Vehicle ID",
+          "line_label": "Line",
+          "headsign": "Headsign",
+          "dwell_state": "Dwell FSM",
+          "speed_kmh": "Speed (km/h)",
+          "next_stop_name": "Next Stop",
+          "eta_sec": "ETA (s)",
+          "telemetry_source": "Telemetry Source"
+        },
+        "view": {
+          "type": "table",
+          "title": "Latest EMT BusVehicleTwin States",
+          "chart_type": "table",
+          "x": "updated_at",
+          "y": [
+            "speed_kmh",
+            "eta_sec"
+          ]
+        }
+      }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-stop-arrivals",
+      "$id": "madridbus-stop-arrivals",
+      "fields": {
+        "id": "madridbus-stop-arrivals",
+        "name": "\ud83d\ude8f MAS-MadridBusTwin \u2014 EMT Stop Arrivals (stop_id:line_id)",
+        "query": {
+          "sql": "WITH latest_arr AS (SELECT json_extract(raw_json, '$.fields.stop_id') AS stop_id, json_extract(raw_json, '$.fields.stop_name') AS stop_name, json_extract(raw_json, '$.fields.line_label') AS line_label, json_extract(raw_json, '$.fields.destination') AS destination, CAST(json_extract(raw_json, '$.fields.estimate_arrive_sec') AS INTEGER) AS estimate_arrive_sec, CAST(json_extract(raw_json, '$.fields.distance_bus_m') AS INTEGER) AS distance_bus_m, json_extract(raw_json, '$.fields.vehicle_id') AS vehicle_id, json_extract(raw_json, '$.fields.telemetry_source') AS telemetry_source, json_extract(raw_json, '$.fields.updated_at') AS updated_at, ROW_NUMBER() OVER (PARTITION BY json_extract(raw_json, '$.fields.stop_id'), json_extract(raw_json, '$.fields.line_id') ORDER BY datetime(\"$when\") DESC) AS rn FROM v_messages WHERE \"$type\" = 'BusStopArrival') SELECT updated_at, stop_id, stop_name, line_label, destination, estimate_arrive_sec, distance_bus_m, vehicle_id, telemetry_source FROM latest_arr WHERE rn = 1 ORDER BY estimate_arrive_sec ASC LIMIT 150"
+        },
+        "labels": {
+          "updated_at": "Updated At",
+          "stop_id": "Stop ID",
+          "stop_name": "Stop Name",
+          "line_label": "Line",
+          "destination": "Destination",
+          "estimate_arrive_sec": "ETA (sec)",
+          "distance_bus_m": "Distance (m)",
+          "vehicle_id": "Vehicle ID",
+          "telemetry_source": "Telemetry Source"
+        },
+        "view": {
+          "type": "table",
+          "title": "Latest Multi-Line BusStopArrival Estimations",
+          "chart_type": "table",
+          "x": "updated_at",
+          "y": [
+            "estimate_arrive_sec"
+          ]
+        }
+      }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-batch-runs",
+      "$id": "madridbus-batch-runs",
+      "fields": {
+        "id": "madridbus-batch-runs",
+        "name": "\ud83c\udfd9\ufe0f MAS-MadridBusTwin \u2014 Catastro 3D & GTFS Batch Ingestion Runs",
+        "query": {
+          "sql": "SELECT \"$when\" AS recorded_at, json_extract(raw_json, '$.fields.run_id') AS run_id, json_extract(raw_json, '$.fields.status') AS status, CAST(json_extract(raw_json, '$.fields.buildings_count') AS INTEGER) AS buildings_count, CAST(json_extract(raw_json, '$.fields.building_tiles_count') AS INTEGER) AS building_tiles_count, CAST(json_extract(raw_json, '$.fields.gtfs_lines_count') AS INTEGER) AS gtfs_lines_count, CAST(json_extract(raw_json, '$.fields.gtfs_stops_count') AS INTEGER) AS gtfs_stops_count, CAST(json_extract(raw_json, '$.fields.gtfs_shapes_count') AS INTEGER) AS gtfs_shapes_count, json_extract(raw_json, '$.fields.artifacts_dir') AS artifacts_dir, COALESCE(json_extract(raw_json, '$.fields.error_detail'), '') AS error_detail FROM v_messages WHERE \"$type\" = 'BatchIngestionRun' ORDER BY datetime(\"$when\") DESC LIMIT 50"
+        },
+        "labels": {
+          "recorded_at": "Recorded At",
+          "run_id": "Run ID",
+          "status": "Status",
+          "buildings_count": "Catastro Buildings",
+          "building_tiles_count": "Spatial Tiles",
+          "gtfs_lines_count": "EMT Lines",
+          "gtfs_stops_count": "EMT Stops",
+          "gtfs_shapes_count": "GTFS Shapes",
+          "artifacts_dir": "Artifacts Dir",
+          "error_detail": "Error Detail"
+        },
+        "view": {
+          "type": "table",
+          "title": "BatchIngestionRun Audit History",
+          "chart_type": "table",
+          "x": "recorded_at",
+          "y": [
+            "buildings_count",
+            "gtfs_lines_count"
+          ]
+        }
+      }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-whatsapp-audit",
+      "$id": "madridbus-whatsapp-audit",
+      "fields": {
+        "id": "madridbus-whatsapp-audit",
+        "name": "\ud83d\udcf2 MAS-MadridBusTwin \u2014 Transit Alert & WhatsApp Audit ([Phone-here])",
+        "query": {
+          "sql": "SELECT \"$when\" AS recorded_at, \"$type\" AS event_type, COALESCE(json_extract(raw_json, '$.fields.status'), json_extract(raw_json, '$.fields.severity')) AS status_or_severity, COALESCE(json_extract(raw_json, '$.fields.phone_number'), json_extract(raw_json, '$.fields.line_id')) AS target_or_line, COALESCE(json_extract(raw_json, '$.fields.epc_hex'), json_extract(raw_json, '$.fields.alert_type')) AS alert_key, COALESCE(json_extract(raw_json, '$.fields.message_id'), json_extract(raw_json, '$.fields.alert_id')) AS ref_id, COALESCE(json_extract(raw_json, '$.fields.error_message'), json_extract(raw_json, '$.fields.title')) AS detail FROM v_messages WHERE \"$type\" IN ('TransitAlertEvent', 'SendWhatsAppResult') ORDER BY datetime(\"$when\") DESC LIMIT 100"
+        },
+        "labels": {
+          "recorded_at": "Timestamp",
+          "event_type": "Event Type",
+          "status_or_severity": "Status / Severity",
+          "target_or_line": "Recipient / Line",
+          "alert_key": "Alert Key",
+          "ref_id": "Message / Alert ID",
+          "detail": "Title / Error"
+        },
+        "view": {
+          "type": "table",
+          "title": "TransitAlertEvent & SendWhatsAppResult Audit Log",
+          "chart_type": "table",
+          "x": "recorded_at",
+          "y": [
+            "status_or_severity"
+          ]
+        }
+      }
+    }
+  ]
+}

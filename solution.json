@@ -1,0 +1,63 @@
+{
+  "$type": "MASSolutionSet",
+  "$group": "solution",
+  "$producer": "madrid-bus-twin-mas",
+  "$user": "admin",
+  "$when": "2026-12-11T10:35:00Z",
+  "fields": {
+    "solution_id": "madrid-bus-twin-mas",
+    "name": "MAS-MadridBusTwin — Madrid 3D Bus & Catastro Digital Twin",
+    "version": "1.1.0",
+    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v0.52.520: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin stop-dwell FSM, Geo-Locagram projection, 30-minute SQL cooldown delay alerting, [Phone-here]-locked WhatsApp bridge, and 5 native Bindu Console dashboards.",
+    "status": "active",
+    "artifacts": {
+      "mesh_nodes": [
+        "root"
+      ],
+      "message_types": [
+        "BatchIngestionTrigger@1.0.0",
+        "BatchIngestionRun@1.0.0",
+        "BusLineCatalog@1.0.0",
+        "TransitPollTrigger@1.0.0",
+        "EMTSessionToken@1.0.0",
+        "RawBusTelemetry@1.0.0",
+        "RawStopArrival@1.0.0",
+        "BusVehicleTwin@1.0.0",
+        "BusStopArrival@1.0.0",
+        "TransitAlertEvent@1.0.0",
+        "SendWhatsAppRequest@1.0.0",
+        "SendWhatsAppResult@1.0.0",
+        "SystemCronJob@1.0.0"
+      ],
+      "cel_reactors": [
+        "madridbus-vehicle-twin-materializer",
+        "madridbus-arrival-twin-materializer",
+        "madridbus-delay-alert-detector",
+        "madridbus-whatsapp-alert-bridge"
+      ],
+      "rest_reactors": [
+        "madridbus-emt-login",
+        "madridbus-emt-stop-arrives"
+      ],
+      "semantic_ai_reactors": [],
+      "plugins": [
+        "bindu-madridbus-plugin@1.0.0"
+      ],
+      "media_storage_providers": [],
+      "access_users": [
+        "admin"
+      ],
+      "access_roles": [
+        "admin"
+      ],
+      "dashboards": [
+        "madridbus-fleet-geolocagram",
+        "madridbus-live-fleet",
+        "madridbus-stop-arrivals",
+        "madridbus-batch-runs",
+        "madridbus-whatsapp-audit"
+      ],
+      "system_config_keys": []
+    }
+  }
+}

@@ -1,0 +1,806 @@
+{
+  "message_types": [
+    {
+      "name": "BatchIngestionTrigger",
+      "description": "Triggers the async bindu-madridbus-plugin BPR worker to ingest Madrid 28900 Catastro INSPIRE 3D buildings into spatial tiles and full EMT Madrid GTFS static schedules into gtfs_catalog.json.",
+      "emoji": "\ud83c\udfd9\ufe0f",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 10,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique batch ingestion run identifier."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": true,
+          "description": "Ingestion scope: full (Catastro + GTFS), catastro only, or gtfs only.",
+          "enum": [
+            "full",
+            "catastro",
+            "gtfs"
+          ]
+        },
+        {
+          "name": "catastro_url",
+          "type": "string",
+          "required": false,
+          "description": "Optional override URL for Spanish Catastro INSPIRE 3D 28900-MADRID ZIP."
+        },
+        {
+          "name": "gtfs_url",
+          "type": "string",
+          "required": false,
+          "description": "Optional override URL for EMT Madrid static GTFS ZIP."
+        },
+        {
+          "name": "force_refresh",
+          "type": "boolean",
+          "required": false,
+          "description": "When true, bypasses cached raw archives and regenerates all spatial tiles and GTFS catalog."
+        }
+      ]
+    },
+    {
+      "name": "BatchIngestionRun",
+      "description": "Audit and progress record emitted by bindu-madridbus-plugin ($producer = madrid-batch) tracking full-city Catastro 3D tiling and EMT GTFS network ingestion.",
+      "emoji": "\ud83d\udce6",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 20,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "run_id",
+          "type": "string",
+          "required": true,
+          "description": "Batch ingestion run identifier matching BatchIngestionTrigger."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true,
+          "description": "Execution lifecycle state.",
+          "enum": [
+            "running",
+            "completed",
+            "partial",
+            "failed"
+          ]
+        },
+        {
+          "name": "buildings_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total Madrid Catastro 3D buildings indexed.",
+          "minimum": 0
+        },
+        {
+          "name": "building_tiles_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total spatial grid tiles written under buildings_tiles/.",
+          "minimum": 0
+        },
+        {
+          "name": "gtfs_lines_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total EMT bus lines indexed from GTFS routes.txt.",
+          "minimum": 0
+        },
+        {
+          "name": "gtfs_stops_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total EMT stops indexed from GTFS stops.txt.",
+          "minimum": 0
+        },
+        {
+          "name": "gtfs_shapes_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total GTFS route shape polylines indexed.",
+          "minimum": 0
+        },
+        {
+          "name": "artifacts_dir",
+          "type": "string",
+          "required": true,
+          "description": "Absolute shared MADRIDBUS_ARTIFACTS_DIR path holding spatial tiles and gtfs_catalog.json."
+        },
+        {
+          "name": "catastro_source",
+          "type": "string",
+          "required": false,
+          "description": "Catastro dataset URL or cache provenance."
+        },
+        {
+          "name": "gtfs_source",
+          "type": "string",
+          "required": false,
+          "description": "GTFS dataset URL or cache provenance."
+        },
+        {
+          "name": "error_detail",
+          "type": "string",
+          "required": false,
+          "description": "Diagnostic detail when status is partial or failed."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO-8601 UTC completion timestamp."
+        }
+      ]
+    },
+    {
+      "name": "BusLineCatalog",
+      "description": "Canonical EMT Madrid bus line catalog entry (retention days=7 per node producer to preserve all 238+ EMT lines) covering urban, circular, express, and night B\u00faho routes.",
+      "emoji": "\ud83d\ude8d",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "days",
+      "retentionValue": 7,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT route/line identifier (matches $producer)."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short name (e.g., 1, 27, C1, N1)."
+        },
+        {
+          "name": "route_long_name",
+          "type": "string",
+          "required": true,
+          "description": "Full origin-destination route name from GTFS routes.txt."
+        },
+        {
+          "name": "route_color",
+          "type": "string",
+          "required": false,
+          "description": "Hex color code for 3D map rendering."
+        },
+        {
+          "name": "stops_count",
+          "type": "integer",
+          "required": true,
+          "description": "Distinct stops served by this EMT line.",
+          "minimum": 0
+        },
+        {
+          "name": "is_night_owl",
+          "type": "boolean",
+          "required": true,
+          "description": "True for Madrid night B\u00faho (N*) lines."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC catalog refresh timestamp."
+        }
+      ]
+    },
+    {
+      "name": "TransitPollTrigger",
+      "description": "Ephemeral (persist: false) trigger requesting an immediate EMT transit telemetry poll across live MobilityLabs OpenAPI or GTFS schedule + live service alerts.",
+      "emoji": "\ud83d\udce1",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 5,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "poll_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique poll invocation identifier."
+        },
+        {
+          "name": "line_ids_csv",
+          "type": "string",
+          "required": false,
+          "description": "Optional comma-separated priority EMT line IDs."
+        },
+        {
+          "name": "stop_ids_csv",
+          "type": "string",
+          "required": false,
+          "description": "Optional comma-separated watched EMT stop IDs (e.g., 72,85,188)."
+        },
+        {
+          "name": "use_live_api",
+          "type": "boolean",
+          "required": true,
+          "description": "When true, engages REST reactor login with MobilityLabs secret('EMT_EMAIL') / secret('EMT_PASSWORD')."
+        }
+      ]
+    },
+    {
+      "name": "EMTSessionToken",
+      "description": "Ephemeral (persist: false) MobilityLabs OpenAPI session token envelope emitted by madridbus-emt-login REST reactor; never written to SQLite v_messages.",
+      "emoji": "\ud83d\udd10",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 5,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "access_token",
+          "type": "string",
+          "required": false,
+          "description": "Short-lived EMT MobilityLabs bearer accessToken."
+        },
+        {
+          "name": "expires_in_sec",
+          "type": "integer",
+          "required": false,
+          "description": "Token TTL in seconds reported by MobilityLabs.",
+          "minimum": 0
+        },
+        {
+          "name": "auth_status",
+          "type": "string",
+          "required": true,
+          "description": "Authentication status returned by MobilityLabs login check.",
+          "enum": [
+            "OK",
+            "MISSING_CREDENTIALS",
+            "AUTH_ERROR"
+          ]
+        },
+        {
+          "name": "stop_ids_csv",
+          "type": "string",
+          "required": false,
+          "description": "Forwarded watched stop IDs CSV from TransitPollTrigger."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC authentication check timestamp."
+        }
+      ]
+    },
+    {
+      "name": "RawBusTelemetry",
+      "description": "Ephemeral (persist: false) raw EMT bus telemetry snapshot emitted by bindu-madridbus-plugin for sub-millisecond CEL Digital Twin materialization (zero raw SQLite writes).",
+      "emoji": "\ud83d\udce1",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 1,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique EMT bus twin identifier (matches $producer)."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short label (e.g., 1, 27, C1, N1)."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "required": false,
+          "description": "Direction code or label (e.g., 0/1 or Ida/Vuelta)."
+        },
+        {
+          "name": "headsign",
+          "type": "string",
+          "required": false,
+          "description": "Destination headsign displayed on the bus."
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "required": true,
+          "description": "WGS84 latitude.",
+          "minimum": -90,
+          "maximum": 90
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "required": true,
+          "description": "WGS84 longitude.",
+          "minimum": -180,
+          "maximum": 180
+        },
+        {
+          "name": "bearing_deg",
+          "type": "number",
+          "required": true,
+          "description": "Heading bearing in degrees (0-360, clockwise from north).",
+          "minimum": 0,
+          "maximum": 360
+        },
+        {
+          "name": "speed_kmh",
+          "type": "number",
+          "required": true,
+          "description": "Instantaneous vehicle speed in km/h (0.0 when DWELLING_AT_STOP).",
+          "minimum": 0
+        },
+        {
+          "name": "dwell_state",
+          "type": "string",
+          "required": true,
+          "description": "Stop-dwell camera FSM state.",
+          "enum": [
+            "MOVING",
+            "DWELLING_AT_STOP",
+            "DEPARTING"
+          ]
+        },
+        {
+          "name": "current_stop_id",
+          "type": "string",
+          "required": false,
+          "description": "Stop ID when DWELLING_AT_STOP or DEPARTING."
+        },
+        {
+          "name": "current_stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Stop name when DWELLING_AT_STOP or DEPARTING."
+        },
+        {
+          "name": "next_stop_id",
+          "type": "string",
+          "required": false,
+          "description": "Upcoming EMT stop ID."
+        },
+        {
+          "name": "next_stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Upcoming EMT stop name."
+        },
+        {
+          "name": "eta_next_stop_sec",
+          "type": "integer",
+          "required": false,
+          "description": "Estimated seconds until arrival at next_stop_id.",
+          "minimum": 0
+        },
+        {
+          "name": "telemetry_source",
+          "type": "string",
+          "required": true,
+          "description": "Honest telemetry provenance.",
+          "enum": [
+            "LIVE_EMT_API",
+            "GTFS_SCHEDULE_TWIN"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "RawStopArrival",
+      "description": "Ephemeral (persist: false) raw EMT stop arrival snapshot emitted by bindu-madridbus-plugin for sub-millisecond CEL Digital Twin materialization (zero raw SQLite writes).",
+      "emoji": "\ud83d\udce1",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 1,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "stop_id",
+          "type": "string",
+          "required": true,
+          "description": "EMT bus stop ID (e.g., 72 for Cibeles, 85 for Atocha, 188 for Moncloa)."
+        },
+        {
+          "name": "stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Human-readable EMT stop name."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short label."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "required": false,
+          "description": "Bus destination / terminus label."
+        },
+        {
+          "name": "estimate_arrive_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Estimated arrival time in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "distance_bus_m",
+          "type": "integer",
+          "required": false,
+          "description": "Estimated distance of approaching bus to stop in meters.",
+          "minimum": 0
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "required": false,
+          "description": "Approaching EMT bus identifier."
+        },
+        {
+          "name": "telemetry_source",
+          "type": "string",
+          "required": true,
+          "description": "Honest telemetry provenance.",
+          "enum": [
+            "LIVE_EMT_API",
+            "GTFS_SCHEDULE_TWIN"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "BusVehicleTwin",
+      "description": "Canonical 3D kinematic Digital Twin of an active EMT Madrid bus (retentionMode=count, retentionValue=100 — Bindu max count cap — preventing unbounded SQLite growth) with WGS84 coordinates, bearing, speed, and stop-dwell FSM state.",
+      "emoji": "\ud83d\ude8c",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 100,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique EMT bus twin identifier (matches $producer)."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short label (e.g., 1, 27, C1, N1)."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "required": false,
+          "description": "Direction code or label (e.g., 0/1 or Ida/Vuelta)."
+        },
+        {
+          "name": "headsign",
+          "type": "string",
+          "required": false,
+          "description": "Destination headsign displayed on the bus."
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "required": true,
+          "description": "WGS84 latitude.",
+          "minimum": -90,
+          "maximum": 90
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "required": true,
+          "description": "WGS84 longitude.",
+          "minimum": -180,
+          "maximum": 180
+        },
+        {
+          "name": "bearing_deg",
+          "type": "number",
+          "required": true,
+          "description": "Heading bearing in degrees (0-360, clockwise from north).",
+          "minimum": 0,
+          "maximum": 360
+        },
+        {
+          "name": "speed_kmh",
+          "type": "number",
+          "required": true,
+          "description": "Instantaneous vehicle speed in km/h (0.0 when DWELLING_AT_STOP).",
+          "minimum": 0
+        },
+        {
+          "name": "dwell_state",
+          "type": "string",
+          "required": true,
+          "description": "Stop-dwell camera FSM state.",
+          "enum": [
+            "MOVING",
+            "DWELLING_AT_STOP",
+            "DEPARTING"
+          ]
+        },
+        {
+          "name": "current_stop_id",
+          "type": "string",
+          "required": false,
+          "description": "Stop ID when DWELLING_AT_STOP or DEPARTING."
+        },
+        {
+          "name": "current_stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Stop name when DWELLING_AT_STOP or DEPARTING."
+        },
+        {
+          "name": "next_stop_id",
+          "type": "string",
+          "required": false,
+          "description": "Upcoming EMT stop ID."
+        },
+        {
+          "name": "next_stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Upcoming EMT stop name."
+        },
+        {
+          "name": "eta_next_stop_sec",
+          "type": "integer",
+          "required": false,
+          "description": "Estimated seconds until arrival at next_stop_id.",
+          "minimum": 0
+        },
+        {
+          "name": "telemetry_source",
+          "type": "string",
+          "required": true,
+          "description": "Honest telemetry provenance.",
+          "enum": [
+            "LIVE_EMT_API",
+            "GTFS_SCHEDULE_TWIN"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "BusStopArrival",
+      "description": "Canonical per-stop, per-line EMT arrival Digital Twin (retentionMode=count, retentionValue=40 to hold all active watched stop arrivals on root without unbounded growth).",
+      "emoji": "\ud83d\ude8f",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 40,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "stop_id",
+          "type": "string",
+          "required": true,
+          "description": "EMT bus stop ID (e.g., 72 for Cibeles, 85 for Atocha, 188 for Moncloa)."
+        },
+        {
+          "name": "stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Human-readable EMT stop name."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short label."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "required": false,
+          "description": "Bus destination / terminus label."
+        },
+        {
+          "name": "estimate_arrive_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Estimated arrival time in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "distance_bus_m",
+          "type": "integer",
+          "required": false,
+          "description": "Estimated distance of approaching bus to stop in meters.",
+          "minimum": 0
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "required": false,
+          "description": "Approaching EMT bus identifier."
+        },
+        {
+          "name": "telemetry_source",
+          "type": "string",
+          "required": true,
+          "description": "Honest telemetry provenance.",
+          "enum": [
+            "LIVE_EMT_API",
+            "GTFS_SCHEDULE_TWIN"
+          ]
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC update timestamp."
+        }
+      ]
+    },
+    {
+      "name": "TransitAlertEvent",
+      "description": "Operational transit alert ($producer = line_id + ':' + stop_id + ':' + alert_type, retention count=50) emitted from live GTFS-RT servicealerts/proto, severe delays, or test alerts.",
+      "emoji": "\ud83d\udea8",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 50,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique transit alert identifier."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Affected EMT line ID (or ALL)."
+        },
+        {
+          "name": "stop_id",
+          "type": "string",
+          "required": false,
+          "description": "Affected EMT stop ID when applicable."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "required": true,
+          "description": "Alert severity tier.",
+          "enum": [
+            "INFO",
+            "WARNING",
+            "CRITICAL"
+          ]
+        },
+        {
+          "name": "alert_type",
+          "type": "string",
+          "required": true,
+          "description": "Transit alert category.",
+          "enum": [
+            "DELAY",
+            "INCIDENT",
+            "SERVICE_ALERT",
+            "DEVIATION",
+            "TEST_ALERT"
+          ]
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": "Short alert headline."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": true,
+          "description": "Detailed operational alert description."
+        },
+        {
+          "name": "notify_whatsapp",
+          "type": "boolean",
+          "required": true,
+          "description": "When true (and severity is WARNING or CRITICAL), forwards alert via CEL bridge to [Phone-here]."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC alert creation timestamp."
+        }
+      ]
+    }
+  ]
+}

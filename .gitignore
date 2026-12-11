@@ -1,0 +1,23 @@
+# Compiled Go binaries & certified plugin tarballs
+**/bin/
+**/dist/
+*.tar.gz
+certify-report.json
+
+# Heavy batch geospatial/GTFS artifacts (regenerated via Catastro INSPIRE + EMT GTFS ingestion)
+data/
+
+# Operational logs, local databases, certificates & secrets
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.crt
+*.key
+*.pem
+*.token
+.env
+credentials.json
+token.json
+solution.bundle.json
+owners.json
