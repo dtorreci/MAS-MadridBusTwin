@@ -47,6 +47,10 @@ type MadridBusPlugin struct {
 
 	tokenCache EMTSessionCache
 
+	tracker      *VehicleTripTracker
+	focusMu      sync.Mutex
+	focusedStops map[string]time.Time
+
 	alertMu       sync.Mutex
 	alertLastSent map[string]alertDigest
 	cachedAlerts  []ServiceAlert
@@ -101,6 +105,8 @@ func NewMadridBusPlugin() *MadridBusPlugin {
 		emtArrivesBaseURL: arrivesURL,
 		httpClient:        &http.Client{Timeout: 12 * time.Second},
 		batchHTTPClient:   &http.Client{Timeout: 120 * time.Second},
+		tracker:           NewVehicleTripTracker(),
+		focusedStops:      make(map[string]time.Time),
 		alertLastSent:     make(map[string]alertDigest),
 		lifeCtx:           lifeCtx,
 		lifeCancel:        lifeCancel,
@@ -129,6 +135,7 @@ func (p *MadridBusPlugin) Handshake() sdk.HandshakeInfo {
 			"BusLineCatalog",
 			"RawBusTelemetry",
 			"RawStopArrival",
+			"BusVehicleTripStats",
 			"TransitAlertEvent",
 		},
 		Capabilities: []string{
@@ -190,6 +197,9 @@ func (p *MadridBusPlugin) loadExistingArtifacts(ctx *sdk.Context) {
 				len(cat.Routes), len(cat.Stops), len(cat.Trips))
 		}
 	}
+	if p.tracker != nil {
+		_ = p.tracker.LoadFromDisk(p.artifactsDir, time.Now())
+	}
 }
 
 func (p *MadridBusPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.Message, error) {
@@ -237,6 +247,9 @@ func (p *MadridBusPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.Mess
 		lineCSV := strField(event.Payload, "line_ids_csv")
 		stopCSV := strField(event.Payload, "stop_ids_csv")
 		useLive := boolField(event.Payload, "use_live_api", true)
+		if strings.TrimSpace(stopCSV) != "" {
+			p.registerFocusedStops(stopCSV, time.Now())
+		}
 		return p.runTransitTick(p.lifecycleCtx(), ctx, lineCSV, stopCSV, useLive)
 	default:
 		return nil, nil
@@ -512,6 +525,9 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 	for s := range parseCSVSetRaw(stopIDsCSV) {
 		stopTargets[s] = true
 	}
+	for _, s := range p.activeFocusedStops(time.Now(), 8) {
+		stopTargets[s] = true
+	}
 
 	var out []sdk.Message
 	var liveVehicles []VehicleTwinPayload
@@ -522,19 +538,48 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 			for s := range parseCSVSetRaw(tokenStops) {
 				stopTargets[s] = true
 			}
+			stopList := make([]string, 0, len(stopTargets))
 			for sid := range stopTargets {
+				stopList = append(stopList, sid)
+			}
+			// Bounded parallel fetch (max 4 concurrent EMT stop calls, 4s per-stop timeout)
+			type stopFetchRes struct {
+				arrs []StopArrivalPayload
+				vehs []VehicleTwinPayload
+			}
+			resCh := make(chan stopFetchRes, len(stopList))
+			sem := make(chan struct{}, 4)
+			var wg sync.WaitGroup
+			for _, sid := range stopList {
 				if tickCtx.Err() != nil {
 					break
 				}
-				arrs, vehs, err := FetchLiveEMTStopArrivals(tickCtx, p.httpClient, p.emtArrivesBaseURL, token, sid, "", cat)
-				if err != nil {
-					if ctx != nil && ctx.Logger() != nil {
-						ctx.Logger().Printf("[bindu-madridbus-plugin] live EMT stop %s fetch failed: %v", sid, err)
+				wg.Add(1)
+				go func(stopID string) {
+					defer wg.Done()
+					select {
+					case sem <- struct{}{}:
+						defer func() { <-sem }()
+					case <-tickCtx.Done():
+						return
 					}
-					continue
-				}
-				liveArrivals = append(liveArrivals, arrs...)
-				liveVehicles = append(liveVehicles, vehs...)
+					sCtx, sCancel := context.WithTimeout(tickCtx, 4*time.Second)
+					defer sCancel()
+					arrs, vehs, err := FetchLiveEMTStopArrivals(sCtx, p.httpClient, p.emtArrivesBaseURL, token, stopID, "", cat)
+					if err != nil {
+						if ctx != nil && ctx.Logger() != nil {
+							ctx.Logger().Printf("[bindu-madridbus-plugin] live EMT stop %s fetch failed: %v", stopID, err)
+						}
+						return
+					}
+					resCh <- stopFetchRes{arrs: arrs, vehs: vehs}
+				}(sid)
+			}
+			wg.Wait()
+			close(resCh)
+			for r := range resCh {
+				liveArrivals = append(liveArrivals, r.arrs...)
+				liveVehicles = append(liveVehicles, r.vehs...)
 			}
 		}
 	}
@@ -549,6 +594,8 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 	// Merge live + interpolated vehicles, keeping priority/watched lines first
 	// then a rotating slice of city-wide vehicles capped at maxLedgerVehicles.
 	selectedVehicles := p.selectBoundedVehicles(liveVehicles, interpVehicles, lineFilter)
+	nowObs := time.Now().UTC()
+	statsEmitted := 0
 	for _, v := range selectedVehicles {
 		out = append(out, sdk.Message{
 			Type: "RawBusTelemetry",
@@ -572,6 +619,26 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 				"updated_at":        v.UpdatedAt,
 			},
 		})
+		if p.tracker != nil {
+			totalStops := 0
+			if cat != nil {
+				if ri, ok := cat.routeByID[v.LineID]; ok {
+					totalStops = ri.StopsCount
+				} else if ri, ok := cat.routeByID[v.LineLabel]; ok {
+					totalStops = ri.StopsCount
+				}
+			}
+			if kpiPayload, changed := p.tracker.Observe(v, nowObs, totalStops); changed && statsEmitted < 25 {
+				out = append(out, sdk.Message{
+					Type:    "BusVehicleTripStats",
+					Payload: kpiPayload,
+				})
+				statsEmitted++
+			}
+		}
+	}
+	if p.tracker != nil {
+		_ = p.tracker.SaveIfDirty(p.artifactsDir)
 	}
 
 	// Merge live + interpolated stop arrivals partitioned by stop_id:line_id
@@ -716,6 +783,41 @@ func (p *MadridBusPlugin) shouldEmitAlert(key, sig string, now time.Time) bool {
 		}
 	}
 	return true
+}
+
+func (p *MadridBusPlugin) registerFocusedStops(stopIDsCSV string, now time.Time) {
+	p.focusMu.Lock()
+	defer p.focusMu.Unlock()
+	if p.focusedStops == nil {
+		p.focusedStops = make(map[string]time.Time)
+	}
+	expiry := now.Add(5 * time.Minute)
+	for s := range parseCSVSetRaw(stopIDsCSV) {
+		p.focusedStops[s] = expiry
+	}
+	// Prune expired entries
+	for s, exp := range p.focusedStops {
+		if now.After(exp) {
+			delete(p.focusedStops, s)
+		}
+	}
+}
+
+func (p *MadridBusPlugin) activeFocusedStops(now time.Time, maxStops int) []string {
+	p.focusMu.Lock()
+	defer p.focusMu.Unlock()
+	var active []string
+	for s, exp := range p.focusedStops {
+		if now.After(exp) {
+			delete(p.focusedStops, s)
+			continue
+		}
+		active = append(active, s)
+		if maxStops > 0 && len(active) >= maxStops {
+			break
+		}
+	}
+	return active
 }
 
 func parseCSVSetUpper(csv string) map[string]bool {

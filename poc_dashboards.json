@@ -162,6 +162,41 @@
           ]
         }
       }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-vehicle-trip-stats",
+      "$id": "madridbus-vehicle-trip-stats",
+      "fields": {
+        "id": "madridbus-vehicle-trip-stats",
+        "name": "\ud83d\udcca MAS-MadridBusTwin \u2014 Vehicle Route & Daily Dwell KPIs",
+        "query": {
+          "sql": "WITH latest_kpi AS (SELECT \"$when\" AS recorded_at, json_extract(raw_json, '$.fields.vehicle_id') AS vehicle_id, json_extract(raw_json, '$.fields.line_label') AS line_label, json_extract(raw_json, '$.fields.headsign') AS headsign, CAST(json_extract(raw_json, '$.fields.current_route_stops_done') AS INTEGER) AS route_stops, ROUND(CAST(json_extract(raw_json, '$.fields.current_route_avg_dwell_sec') AS REAL), 1) AS route_avg_dwell_s, CAST(json_extract(raw_json, '$.fields.day_routes_completed') AS INTEGER) AS day_routes, CAST(json_extract(raw_json, '$.fields.day_stops_total') AS INTEGER) AS day_stops, ROUND(CAST(json_extract(raw_json, '$.fields.day_avg_dwell_sec') AS REAL), 1) AS day_avg_dwell_s, json_extract(raw_json, '$.fields.telemetry_source') AS telemetry_source, ROW_NUMBER() OVER (PARTITION BY json_extract(raw_json, '$.fields.vehicle_id') ORDER BY datetime(\"$when\") DESC) AS rn FROM v_messages WHERE \"$type\" = 'BusVehicleTripStats' AND datetime(\"$when\") >= datetime('now', 'start of day')) SELECT recorded_at, vehicle_id, line_label, headsign, route_stops, route_avg_dwell_s, day_routes, day_stops, day_avg_dwell_s, telemetry_source FROM latest_kpi WHERE rn = 1 ORDER BY day_stops DESC, recorded_at DESC LIMIT 100"
+        },
+        "labels": {
+          "recorded_at": "Updated At",
+          "vehicle_id": "Vehicle ID",
+          "line_label": "Line",
+          "headsign": "Headsign",
+          "route_stops": "Route Stops Done",
+          "route_avg_dwell_s": "Route Avg Dwell (s)",
+          "day_routes": "Past Routes Today",
+          "day_stops": "Day Total Stops",
+          "day_avg_dwell_s": "Day Avg Dwell (s)",
+          "telemetry_source": "Source"
+        },
+        "view": {
+          "type": "table",
+          "title": "Per-Vehicle Route & Full-Day Dwell Analytics",
+          "chart_type": "table",
+          "x": "recorded_at",
+          "y": [
+            "route_avg_dwell_s",
+            "day_avg_dwell_s"
+          ]
+        }
+      }
     }
   ]
 }

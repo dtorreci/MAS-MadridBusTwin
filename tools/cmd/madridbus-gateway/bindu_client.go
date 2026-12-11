@@ -229,6 +229,36 @@ func StampTestAlertEnvelope(binduUser, lineID, stopID, title, description string
 	}
 }
 
+// StampFocusPollEnvelope builds an ephemeral TransitPollTrigger@1.0.0 envelope (persist: false)
+// asking bindu-madridbus-plugin to focus live EMT polling on key stops along lineID.
+func StampFocusPollEnvelope(binduUser, lineID string, stopIDs []string) map[string]any {
+	cleanLine := sanitizeShort(lineID, 24)
+	cleanStops := make([]string, 0, len(stopIDs))
+	for _, s := range stopIDs {
+		if cs := sanitizeShort(s, 16); cs != "" {
+			cleanStops = append(cleanStops, cs)
+		}
+		if len(cleanStops) >= 6 {
+			break
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	return map[string]any{
+		"$type":     "TransitPollTrigger",
+		"$version":  "1.0.0",
+		"$group":    "madridbus-twin",
+		"$producer": "madridbus-gw-focus",
+		"$user":     binduUser,
+		"$when":     now,
+		"fields": map[string]any{
+			"poll_id":      fmt.Sprintf("focus-%s-%d", cleanLine, time.Now().Unix()),
+			"line_ids_csv": cleanLine,
+			"stop_ids_csv": strings.Join(cleanStops, ","),
+			"use_live_api": true,
+		},
+	}
+}
+
 func sanitizeShort(s string, maxLen int) string {
 	s = strings.TrimSpace(s)
 	var b strings.Builder

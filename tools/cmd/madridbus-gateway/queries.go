@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -134,6 +135,54 @@ ORDER BY datetime("$when") DESC
 LIMIT 30`
 }
 
+func sanitizeSQLIdentifier(s string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == ':' || r == '.' {
+			b.WriteRune(r)
+		}
+		if b.Len() >= 80 {
+			break
+		}
+	}
+	return b.String()
+}
+
+func BuildVehicleTripStatsSQL(vehicleID string) string {
+	cleanID := sanitizeSQLIdentifier(vehicleID)
+	if cleanID == "" {
+		return ""
+	}
+	return fmt.Sprintf(`SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.vehicle_id'), '') AS vehicle_id,
+  COALESCE(json_extract(raw_json, '$.fields.service_date'), '') AS service_date,
+  COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+  COALESCE(json_extract(raw_json, '$.fields.line_label'), '') AS line_label,
+  COALESCE(json_extract(raw_json, '$.fields.headsign'), '') AS headsign,
+  COALESCE(json_extract(raw_json, '$.fields.telemetry_source'), 'GTFS_SCHEDULE_TWIN') AS telemetry_source,
+  COALESCE(json_extract(raw_json, '$.fields.current_route_id'), '') AS current_route_id,
+  COALESCE(json_extract(raw_json, '$.fields.current_route_started_at'), '') AS current_route_started_at,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.current_route_stops_done') AS INTEGER), 0) AS current_route_stops_done,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.current_route_stops_total') AS INTEGER), 0) AS current_route_stops_total,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.current_route_avg_dwell_sec') AS REAL), 0.0) AS current_route_avg_dwell_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.current_route_max_dwell_sec') AS REAL), 0.0) AS current_route_max_dwell_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.current_route_total_dwell_sec') AS REAL), 0.0) AS current_route_total_dwell_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.day_routes_completed') AS INTEGER), 0) AS day_routes_completed,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.day_stops_total') AS INTEGER), 0) AS day_stops_total,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.day_avg_dwell_sec') AS REAL), 0.0) AS day_avg_dwell_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.day_max_dwell_sec') AS REAL), 0.0) AS day_max_dwell_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.day_total_dwell_sec') AS REAL), 0.0) AS day_total_dwell_sec,
+  COALESCE(json_extract(raw_json, '$.fields.current_route_stops_json'), '[]') AS current_route_stops_json,
+  COALESCE(json_extract(raw_json, '$.fields.past_routes_json'), '[]') AS past_routes_json
+FROM v_messages
+WHERE "$type" = 'BusVehicleTripStats'
+  AND json_extract(raw_json, '$.fields.vehicle_id') = '%s'
+  AND datetime("$when") >= datetime('now', 'start of day')
+ORDER BY datetime("$when") DESC, "$when" DESC
+LIMIT 1`, cleanID)
+}
+
 func decodeVehiclesRows(rows []map[string]any) []twinstate.VehicleTwin {
 	out := make([]twinstate.VehicleTwin, 0, len(rows))
 	seen := make(map[string]bool, len(rows))
@@ -251,6 +300,45 @@ func decodeWhatsAppAuditsRows(rows []map[string]any) []twinstate.WhatsAppAudit {
 		})
 	}
 	return out
+}
+
+func decodeVehicleTripStatsRow(rows []map[string]any) *twinstate.VehicleTripStats {
+	if len(rows) == 0 {
+		return nil
+	}
+	r := rows[0]
+	vid := asString(r["vehicle_id"])
+	if vid == "" {
+		return nil
+	}
+	st := &twinstate.VehicleTripStats{
+		VehicleID:                 vid,
+		ServiceDate:               asString(r["service_date"]),
+		LineID:                    asString(r["line_id"]),
+		LineLabel:                 asString(r["line_label"]),
+		Headsign:                  asString(r["headsign"]),
+		TelemetrySource:           asString(r["telemetry_source"]),
+		CurrentRouteID:            asString(r["current_route_id"]),
+		CurrentRouteStartedAt:     asString(r["current_route_started_at"]),
+		CurrentRouteStopsDone:     asInt(r["current_route_stops_done"]),
+		CurrentRouteStopsTotal:    asInt(r["current_route_stops_total"]),
+		CurrentRouteAvgDwellSec:   asFloat(r["current_route_avg_dwell_sec"]),
+		CurrentRouteMaxDwellSec:   asFloat(r["current_route_max_dwell_sec"]),
+		CurrentRouteTotalDwellSec: asFloat(r["current_route_total_dwell_sec"]),
+		DayRoutesCompleted:        asInt(r["day_routes_completed"]),
+		DayStopsTotal:             asInt(r["day_stops_total"]),
+		DayAvgDwellSec:            asFloat(r["day_avg_dwell_sec"]),
+		DayMaxDwellSec:            asFloat(r["day_max_dwell_sec"]),
+		DayTotalDwellSec:          asFloat(r["day_total_dwell_sec"]),
+		UpdatedAt:                 asString(r["updated_at"]),
+	}
+	if rawStops := asString(r["current_route_stops_json"]); rawStops != "" {
+		_ = json.Unmarshal([]byte(rawStops), &st.CurrentRouteStops)
+	}
+	if rawPast := asString(r["past_routes_json"]); rawPast != "" {
+		_ = json.Unmarshal([]byte(rawPast), &st.PastRoutes)
+	}
+	return st
 }
 
 func asString(v any) string {

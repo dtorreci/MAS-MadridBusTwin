@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,16 +17,20 @@ import (
 )
 
 type mockBinduBackend struct {
-	sqlErr       error
-	vehicleRows  []map[string]any
-	arrivalRows  []map[string]any
-	alertRows    []map[string]any
-	batchRows    []map[string]any
-	waRows       []map[string]any
-	publishedEnv []map[string]any
+	mu            sync.Mutex
+	sqlErr        error
+	vehicleRows   []map[string]any
+	arrivalRows   []map[string]any
+	alertRows     []map[string]any
+	batchRows     []map[string]any
+	waRows        []map[string]any
+	tripStatsRows []map[string]any
+	publishedEnv  []map[string]any
 }
 
 func (m *mockBinduBackend) PublishBatch(envelopes []map[string]any) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.publishedEnv = append(m.publishedEnv, envelopes...)
 	return len(envelopes), nil
 }
@@ -45,6 +50,8 @@ func (m *mockBinduBackend) QuerySQL(sql string) ([]map[string]any, error) {
 		return m.batchRows, nil
 	case strings.Contains(sql, "'SendWhatsAppResult'"):
 		return m.waRows, nil
+	case strings.Contains(sql, "'BusVehicleTripStats'"):
+		return m.tripStatsRows, nil
 	default:
 		return nil, nil
 	}
@@ -369,5 +376,75 @@ func TestPublicReadOnlyModeIsolation(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"public_readonly":true`) {
 		t.Fatalf("unexpected /healthz in public read-only mode: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestVehicleStatsEndpoint(t *testing.T) {
+	backend := &mockBinduBackend{
+		vehicleRows: []map[string]any{
+			{
+				"updated_at": "2026-12-11T11:00:00Z", "vehicle_id": "emt-live-1-4102",
+				"line_id": "1", "line_label": "1", "headsign": "Cristo Rey",
+				"latitude": 40.4193, "longitude": -3.6931, "dwell_state": "MOVING",
+				"current_stop_id": "72", "telemetry_source": "LIVE_EMT_API",
+			},
+		},
+		tripStatsRows: []map[string]any{
+			{
+				"updated_at":                    "2026-12-11T11:00:00Z",
+				"vehicle_id":                    "emt-live-1-4102",
+				"service_date":                  "2026-12-11",
+				"line_id":                       "1",
+				"line_label":                    "1",
+				"headsign":                      "Cristo Rey",
+				"telemetry_source":              "LIVE_EMT_API",
+				"current_route_id":              "emt-live-1-4102-2026-12-11-r2",
+				"current_route_stops_done":      3,
+				"current_route_stops_total":     12,
+				"current_route_avg_dwell_sec":   32.5,
+				"current_route_max_dwell_sec":   48.0,
+				"current_route_total_dwell_sec": 97.5,
+				"day_routes_completed":          2,
+				"day_stops_total":               27,
+				"day_avg_dwell_sec":             26.0,
+				"day_max_dwell_sec":             54.0,
+				"day_total_dwell_sec":           702.0,
+				"current_route_stops_json":      `[{"stop_id":"72","stop_name":"Cibeles","dwell_sec":32.5,"observed_live":true}]`,
+				"past_routes_json":              `[{"route_id":"r1","line_label":"1","headsign":"Prosperidad","stops_done":12,"avg_dwell_sec":24.0,"duration_sec":2100}]`,
+			},
+		},
+	}
+	gw := newTestGateway(t, backend)
+	gw.PublicReadOnly = true
+	h := gw.Handler()
+
+	// Missing vehicle_id -> 400
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/vehicle/stats", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing vehicle_id, got %d", rec.Code)
+	}
+
+	// Valid vehicle_id -> 200 with full route + daily KPIs
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/vehicle/stats?vehicle_id=emt-live-1-4102&line_id=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/vehicle/stats = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var res twinstate.VehicleAnalyticsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.MetricsMode != "LIVE_OBSERVED" || !res.LedgerBacked {
+		t.Fatalf("unexpected analytics header: %+v", res)
+	}
+	if res.CurrentRoute.StopsDone != 3 || res.CurrentRoute.AvgDwellSec != 32.5 {
+		t.Fatalf("unexpected current route: %+v", res.CurrentRoute)
+	}
+	if res.DaySummary.RoutesCompleted != 2 || res.DaySummary.StopsTotal != 27 || res.DaySummary.AvgDwellSec != 26.0 {
+		t.Fatalf("unexpected day summary: %+v", res.DaySummary)
+	}
+	if len(res.PastRoutes) != 1 {
+		t.Fatalf("expected 1 past route, got %+v", res.PastRoutes)
 	}
 }

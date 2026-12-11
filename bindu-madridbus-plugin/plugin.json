@@ -13,6 +13,7 @@
     "BusLineCatalog",
     "RawBusTelemetry",
     "RawStopArrival",
+    "BusVehicleTripStats",
     "TransitAlertEvent"
   ],
   "capabilities": [

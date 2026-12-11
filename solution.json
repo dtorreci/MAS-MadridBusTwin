@@ -7,8 +7,8 @@
   "fields": {
     "solution_id": "madrid-bus-twin-mas",
     "name": "MAS-MadridBusTwin — Madrid 3D Bus & Catastro Digital Twin",
-    "version": "1.1.0",
-    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v0.52.520: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin stop-dwell FSM, Geo-Locagram projection, 30-minute SQL cooldown delay alerting, [Phone-here]-locked WhatsApp bridge, and 5 native Bindu Console dashboards.",
+    "version": "1.2.0",
+    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v0.52.520: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin & BusVehicleTripStats daily/route dwell KPIs, 30-minute SQL cooldown delay alerting, [Phone-here]-locked WhatsApp bridge, and 6 native Bindu Console dashboards.",
     "status": "active",
     "artifacts": {
       "mesh_nodes": [
@@ -23,6 +23,7 @@
         "RawBusTelemetry@1.0.0",
         "RawStopArrival@1.0.0",
         "BusVehicleTwin@1.0.0",
+        "BusVehicleTripStats@1.0.0",
         "BusStopArrival@1.0.0",
         "TransitAlertEvent@1.0.0",
         "SendWhatsAppRequest@1.0.0",
@@ -55,7 +56,8 @@
         "madridbus-live-fleet",
         "madridbus-stop-arrivals",
         "madridbus-batch-runs",
-        "madridbus-whatsapp-audit"
+        "madridbus-whatsapp-audit",
+        "madridbus-vehicle-trip-stats"
       ],
       "system_config_keys": []
     }

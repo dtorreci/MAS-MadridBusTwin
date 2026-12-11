@@ -33,9 +33,23 @@
   .line-row:hover{background:#1e293b66}
   .line-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
   .line-pill{min-width:34px;text-align:center;padding:2px 6px;border-radius:6px;font-weight:800;font-size:11px;color:#fff}
-  .bus-card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px}
+  .bus-card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;max-height:360px;overflow-y:auto}
   .kv{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;font-size:12px}
   .kv div span{display:block;font-size:10px;color:var(--dim);text-transform:uppercase}
+  .kpi-sec{margin-top:8px;padding-top:8px;border-top:1px solid #1e293b}
+  .kpi-hdr{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--dim);margin-bottom:5px}
+  .kpi-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+  .kpi-tile{background:#0b1120;border:1px solid #1e293b;border-radius:7px;padding:5px 6px}
+  .kpi-tile span{display:block;font-size:9px;color:var(--dim);text-transform:uppercase}
+  .kpi-tile b{display:block;font-size:12px;margin-top:1px}
+  .kpi-bar{height:5px;background:#1e293b;border-radius:999px;overflow:hidden;margin:5px 0 6px}
+  .kpi-bar-fill{height:100%;background:linear-gradient(90deg,#22c55e,#38bdf8);border-radius:999px}
+  .delta-up{color:#fbbf24;font-size:10px;font-weight:700}
+  .delta-down{color:#4ade80;font-size:10px;font-weight:700}
+  .past-routes{margin-top:6px;max-height:92px;overflow-y:auto}
+  .past-route-row{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0;border-top:1px solid #1e293b;font-size:11px}
+  .dwell-legend{display:flex;gap:8px;flex-wrap:wrap;margin-top:5px;font-size:9px;color:var(--dim)}
+  .dwell-legend i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}
   .stop-card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:9px;margin-bottom:8px}
   .stop-hdr{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px}
   .arr-row{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-top:1px solid #1e293b;font-size:12px}

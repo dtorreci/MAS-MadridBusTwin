@@ -39,6 +39,10 @@ type GatewayServer struct {
 
 	waMu       sync.Mutex
 	lastWATest time.Time
+
+	focusMu       sync.Mutex
+	lastFocusPoll time.Time
+	lastFocusLine string
 }
 
 func (g *GatewayServer) Handler() http.Handler {
@@ -47,6 +51,7 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/network", g.handleNetwork)
 	mux.HandleFunc("/api/v1/buildings", g.handleBuildings)
 	mux.HandleFunc("/api/v1/twin/state", g.handleTwinState)
+	mux.HandleFunc("/api/v1/vehicle/stats", g.handleVehicleStats)
 	mux.HandleFunc("/api/v1/stops/saved", g.handleSavedStops)
 	mux.HandleFunc("/api/v1/alerts/test-whatsapp", g.handleTestWhatsApp)
 	mux.Handle("/static/", staticFileHandler())
@@ -287,6 +292,86 @@ func (g *GatewayServer) handleTwinState(w http.ResponseWriter, r *http.Request) 
 		lastSync,
 	)
 	writeJSON(w, http.StatusOK, payload)
+}
+
+func (g *GatewayServer) handleVehicleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	q := r.URL.Query()
+	vehicleID := sanitizeSQLIdentifier(q.Get("vehicle_id"))
+	if vehicleID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "vehicle_id is required"})
+		return
+	}
+	lineID := sanitizeShort(q.Get("line_id"), 24)
+
+	var ledgerStat *twinstate.VehicleTripStats
+	var liveVeh *twinstate.VehicleTwin
+	ledgerBacked := false
+
+	if g.Backend != nil {
+		if sqlQ := BuildVehicleTripStatsSQL(vehicleID); sqlQ != "" {
+			if rows, err := g.Backend.QuerySQL(sqlQ); err == nil {
+				if st := decodeVehicleTripStatsRow(rows); st != nil {
+					ledgerStat = st
+					ledgerBacked = true
+				}
+			}
+		}
+		if vRows, err := g.Backend.QuerySQL(BuildLatestVehiclesSQL()); err == nil {
+			for _, v := range decodeVehiclesRows(vRows) {
+				if v.VehicleID == vehicleID {
+					vv := v
+					liveVeh = &vv
+					break
+				}
+			}
+		}
+	}
+
+	now := twinstate.MadridNow()
+	if liveVeh == nil && g.Artifacts != nil {
+		interpVehs, _ := g.Artifacts.InterpolateFleet(now, lineID, nil)
+		for _, v := range interpVehs {
+			if v.VehicleID == vehicleID {
+				vv := v
+				liveVeh = &vv
+				break
+			}
+		}
+	}
+
+	res := g.Artifacts.BuildVehicleAnalytics(now, vehicleID, lineID, liveVeh, ledgerStat, ledgerBacked)
+
+	// Rate-limited focused EMT line polling: ask bindu-madridbus-plugin to watch
+	// key stops along the followed bus's line for live dwell measurement.
+	if g.Backend != nil && len(res.SampledFocusStops) > 0 && res.LineID != "" {
+		g.maybeTriggerFocusedLinePoll(res.LineID, res.SampledFocusStops)
+	}
+
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (g *GatewayServer) maybeTriggerFocusedLinePoll(lineID string, stopIDs []string) {
+	g.focusMu.Lock()
+	minGap := 20 * time.Second
+	if g.lastFocusLine != lineID {
+		minGap = 10 * time.Second
+	}
+	if !g.lastFocusPoll.IsZero() && time.Since(g.lastFocusPoll) < minGap {
+		g.focusMu.Unlock()
+		return
+	}
+	g.lastFocusPoll = time.Now()
+	g.lastFocusLine = lineID
+	g.focusMu.Unlock()
+
+	env := StampFocusPollEnvelope(g.BinduUser, lineID, stopIDs)
+	go func() {
+		_, _ = g.Backend.PublishBatch([]map[string]any{env})
+	}()
 }
 
 func (g *GatewayServer) handleSavedStops(w http.ResponseWriter, r *http.Request) {

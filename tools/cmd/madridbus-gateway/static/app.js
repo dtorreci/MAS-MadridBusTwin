@@ -30,7 +30,20 @@ const I18N = {
     ledger_no: 'INTERPOLACIÓN GTFS',
     wa_sending: 'Publicando TransitAlertEvent en bindu/in...',
     wa_ok: 'Alerta TEST_ALERT enviada a bindu/in.',
-    wa_err: 'Error enviando alerta: '
+    wa_err: 'Error enviando alerta: ',
+    analytics_route_hdr: 'Ruta actual',
+    analytics_day_hdr: 'Cómputo del día (mismo bus)',
+    analytics_past_hdr: 'Rutas pasadas hoy',
+    analytics_stops_done: 'Paradas',
+    analytics_avg_dwell: 'Media parada',
+    analytics_max_dwell: 'Máx. parada',
+    analytics_day_routes: 'Rutas hoy',
+    analytics_day_stops: 'Paradas día',
+    analytics_day_avg: 'Media día',
+    analytics_no_past: 'Sin rutas cerradas todavía hoy',
+    analytics_live_badge: 'MEDIDO EN VIVO (EMT)',
+    analytics_gtfs_badge: 'ESTIMADO HORARIO (GTFS)',
+    analytics_loading: 'Cargando analítica de ruta...'
   },
   en: {
     follow_btn: 'Follow Bus',
@@ -63,7 +76,20 @@ const I18N = {
     ledger_no: 'GTFS INTERPOLATION',
     wa_sending: 'Publishing TransitAlertEvent to bindu/in...',
     wa_ok: 'TEST_ALERT published to bindu/in.',
-    wa_err: 'Alert dispatch failed: '
+    wa_err: 'Alert dispatch failed: ',
+    analytics_route_hdr: 'Current Route',
+    analytics_day_hdr: 'Full-Day Aggregate (Same Bus)',
+    analytics_past_hdr: 'Past Routes Today',
+    analytics_stops_done: 'Stops Done',
+    analytics_avg_dwell: 'Avg Dwell',
+    analytics_max_dwell: 'Max Dwell',
+    analytics_day_routes: 'Past Trips',
+    analytics_day_stops: 'Day Stops',
+    analytics_day_avg: 'Day Avg',
+    analytics_no_past: 'No completed trips yet today',
+    analytics_live_badge: 'LIVE MEASURED (EMT)',
+    analytics_gtfs_badge: 'GTFS SCHEDULE EST.',
+    analytics_loading: 'Loading route analytics...'
   }
 };
 
@@ -80,6 +106,8 @@ const state = {
   lang: 'es',
   cameraMode: 'FREE_ORBIT', // FOLLOW_CRUISE | STOP_OVERVIEW | FREE_ORBIT
   followedVehicleId: null,
+  followedVehicleStats: null,
+  lastStatsFetchMs: 0,
   lineFilter: new Set(),
   routes: [],
   stops: [],
@@ -335,9 +363,9 @@ function renderDeckLayers() {
         id: 'emt-routes',
         data: shapeEntries,
         getPath: d => d.path,
-        getColor: [56, 189, 248, 95],
-        getWidth: 3,
-        widthMinPixels: 2
+        getColor: [56, 189, 248, 70],
+        getWidth: 2.5,
+        widthMinPixels: 1.5
       }),
       new deck.ScatterplotLayer({
         id: 'emt-stops',
@@ -347,11 +375,67 @@ function renderDeckLayers() {
         getRadius: d => savedSet.has(String(d.stop_id)) ? 14 : 6,
         radiusMinPixels: 3,
         radiusMaxPixels: 9,
-        getFillColor: d => savedSet.has(String(d.stop_id)) ? [245, 158, 11, 240] : [148, 163, 184, 170],
+        getFillColor: d => savedSet.has(String(d.stop_id)) ? [245, 158, 11, 240] : [148, 163, 184, 150],
         onClick: info => {
           if (info && info.object) flyToStopObj(info.object);
         }
-      }),
+      })
+    ];
+
+    const vStats = state.followedVehicleStats;
+    if (vStats && vStats.vehicle_id === state.followedVehicleId) {
+      if (Array.isArray(vStats.remaining_path) && vStats.remaining_path.length >= 2) {
+        layers.push(new deck.PathLayer({
+          id: 'followed-route-remaining',
+          data: [{ path: vStats.remaining_path }],
+          getPath: d => d.path,
+          getColor: [148, 163, 184, 145],
+          getWidth: 4,
+          widthMinPixels: 3
+        }));
+      }
+      if (Array.isArray(vStats.completed_path) && vStats.completed_path.length >= 2) {
+        layers.push(new deck.PathLayer({
+          id: 'followed-route-completed',
+          data: [{ path: vStats.completed_path }],
+          getPath: d => d.path,
+          getColor: [34, 197, 94, 235],
+          getWidth: 6,
+          widthMinPixels: 4
+        }));
+      }
+      if (Array.isArray(vStats.route_stops) && vStats.route_stops.length > 0) {
+        layers.push(new deck.ScatterplotLayer({
+          id: 'followed-route-stops',
+          data: vStats.route_stops.filter(s => s.lat && s.lon),
+          pickable: true,
+          getPosition: d => [Number(d.lon), Number(d.lat)],
+          getRadius: d => {
+            if (d.status === 'current') return 16;
+            if (d.status === 'done') return Math.min(18, Math.max(9, 8 + (Number(d.dwell_sec) || 15) * 0.14));
+            return 7;
+          },
+          radiusMinPixels: 4,
+          radiusMaxPixels: 12,
+          getFillColor: d => {
+            if (d.status === 'current') return [250, 204, 21, 255];
+            if (d.status === 'done') {
+              if (!d.observed_live) return [56, 189, 248, 220];
+              const dw = Number(d.dwell_sec) || 0;
+              if (dw > 45) return [239, 68, 68, 245];
+              if (dw >= 20) return [245, 158, 11, 240];
+              return [34, 197, 94, 240];
+            }
+            return [148, 163, 184, 140];
+          },
+          onClick: info => {
+            if (info && info.object) flyToStopObj(info.object);
+          }
+        }));
+      }
+    }
+
+    layers.push(
       new deck.PolygonLayer({
         id: 'emt-buses-3d',
         data: filteredVehicles,
@@ -367,7 +451,7 @@ function renderDeckLayers() {
           if (info && info.object) followVehicle(info.object.vehicle_id);
         }
       })
-    ];
+    );
     deckOverlay.setProps({ layers });
   } catch (_) {}
 }
@@ -498,6 +582,9 @@ function applyTwinState(payload) {
       updateCameraForFollowedBus(bus);
     }
   }
+  if (state.followedVehicleId && Date.now() - state.lastStatsFetchMs >= 10000) {
+    fetchFollowedVehicleStats(false);
+  }
 
   renderBadges();
   renderFollowedBusCard();
@@ -534,13 +621,39 @@ function updateCameraForFollowedBus(bus) {
 function followVehicle(vehicleId) {
   const bus = state.vehicles.find(v => v.vehicle_id === vehicleId);
   if (!bus) return false;
+  const changed = state.followedVehicleId !== bus.vehicle_id;
   state.followedVehicleId = bus.vehicle_id;
+  if (changed) {
+    state.followedVehicleStats = null;
+  }
   state.cameraMode = (bus.dwell_state === 'DWELLING_AT_STOP') ? 'STOP_OVERVIEW' : 'FOLLOW_CRUISE';
   updateCameraForFollowedBus(bus);
   renderBadges();
   renderFollowedBusCard();
   renderDeckLayers();
+  fetchFollowedVehicleStats(true);
   return true;
+}
+
+async function fetchFollowedVehicleStats(force) {
+  const vid = state.followedVehicleId;
+  if (!vid) return;
+  if (!force && Date.now() - state.lastStatsFetchMs < 8000) return;
+  const bus = state.vehicles.find(v => v.vehicle_id === vid);
+  const lineId = bus ? (bus.line_id || bus.line_label || '') : '';
+  state.lastStatsFetchMs = Date.now();
+  try {
+    const params = new URLSearchParams({ vehicle_id: vid });
+    if (lineId) params.set('line_id', lineId);
+    const res = await fetch('/api/v1/vehicle/stats?' + params.toString());
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.ok && state.followedVehicleId === vid) {
+      state.followedVehicleStats = data;
+      renderFollowedBusCard();
+      renderDeckLayers();
+    }
+  } catch (_) {}
 }
 
 function followSelectedOrFirst() {
@@ -640,6 +753,19 @@ function flyToStopObj(stop) {
   } catch (_) {}
 }
 
+function formatDwellSec(sec) {
+  const v = Number(sec);
+  if (!v || v <= 0) return '--';
+  return v.toFixed(1).replace(/\.0$/, '') + 's';
+}
+
+function formatShortTime(iso) {
+  if (!iso) return '--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 function renderFollowedBusCard() {
   const box = document.getElementById('busDetailBox');
   const pill = document.getElementById('busDwellBadge');
@@ -657,6 +783,73 @@ function renderFollowedBusCard() {
     );
   }
   if (box) {
+    const st = (state.followedVehicleStats && state.followedVehicleStats.vehicle_id === bus.vehicle_id)
+      ? state.followedVehicleStats
+      : null;
+
+    let analyticsHtml = '<div class="kpi-sec" style="color:var(--dim);font-size:11px">' + t('analytics_loading') + '</div>';
+    if (st) {
+      const cr = st.current_route || {};
+      const ds = st.day_summary || {};
+      const isLive = st.metrics_mode === 'LIVE_OBSERVED';
+      const modeBadge = '<span class="badge ' + (isLive ? 'b-ok' : 'b-acc') + '" style="font-size:9px;padding:2px 6px">' +
+        (isLive ? t('analytics_live_badge') : t('analytics_gtfs_badge')) + '</span>';
+
+      const stopsLabel = cr.stops_total > 0
+        ? (String(cr.stops_done || 0) + ' / ' + String(cr.stops_total))
+        : String(cr.stops_done || 0);
+      const pct = Math.max(0, Math.min(100, Number(cr.progress_pct) || 0));
+
+      let deltaHtml = '';
+      const delta = Number(ds.delta_avg_dwell_sec) || 0;
+      if (delta !== 0) {
+        deltaHtml = '<span class="' + (delta > 0 ? 'delta-up' : 'delta-down') + '">' +
+          (delta > 0 ? '+' : '') + delta.toFixed(1) + 's</span>';
+      }
+
+      const past = Array.isArray(st.past_routes) ? st.past_routes : [];
+      const pastHtml = past.length
+        ? past.slice(0, 6).map(pr =>
+            '<div class="past-route-row">' +
+              '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+                '<b>' + esc(pr.line_label || st.line_label) + '</b> ' + esc(pr.headsign || pr.route_id) +
+                ' <span style="color:var(--dim)">(' + formatShortTime(pr.started_at) + '–' + formatShortTime(pr.ended_at) + ')</span>' +
+              '</span>' +
+              '<b style="white-space:nowrap">' + String(pr.stops_done || 0) + 'p · ' + formatDwellSec(pr.avg_dwell_sec) + '</b>' +
+            '</div>'
+          ).join('')
+        : '<div style="color:var(--dim);font-size:11px;padding-top:3px">' + t('analytics_no_past') + '</div>';
+
+      analyticsHtml =
+        '<div class="kpi-sec">' +
+          '<div class="kpi-hdr"><span>' + t('analytics_route_hdr') + '</span>' + modeBadge + '</div>' +
+          '<div class="kpi-bar"><div class="kpi-bar-fill" style="width:' + pct + '%"></div></div>' +
+          '<div class="kpi-grid">' +
+            '<div class="kpi-tile"><span>' + t('analytics_stops_done') + '</span><b>' + esc(stopsLabel) + '</b></div>' +
+            '<div class="kpi-tile"><span>' + t('analytics_avg_dwell') + '</span><b>' + formatDwellSec(cr.avg_dwell_sec) + '</b></div>' +
+            '<div class="kpi-tile"><span>' + t('analytics_max_dwell') + '</span><b>' + formatDwellSec(cr.max_dwell_sec) + '</b></div>' +
+          '</div>' +
+          '<div class="dwell-legend">' +
+            '<span><i style="background:#22c55e"></i>&lt;20s</span>' +
+            '<span><i style="background:#f59e0b"></i>20-45s</span>' +
+            '<span><i style="background:#ef4444"></i>&gt;45s</span>' +
+            '<span><i style="background:#38bdf8"></i>GTFS</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kpi-sec">' +
+          '<div class="kpi-hdr"><span>' + t('analytics_day_hdr') + '</span>' + deltaHtml + '</div>' +
+          '<div class="kpi-grid">' +
+            '<div class="kpi-tile"><span>' + t('analytics_day_routes') + '</span><b>' + String(ds.routes_completed || 0) + '</b></div>' +
+            '<div class="kpi-tile"><span>' + t('analytics_day_stops') + '</span><b>' + String(ds.stops_total || 0) + '</b></div>' +
+            '<div class="kpi-tile"><span>' + t('analytics_day_avg') + '</span><b>' + formatDwellSec(ds.avg_dwell_sec) + '</b></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="kpi-sec">' +
+          '<div class="kpi-hdr"><span>' + t('analytics_past_hdr') + '</span><span>' + String(past.length) + '</span></div>' +
+          '<div class="past-routes">' + pastHtml + '</div>' +
+        '</div>';
+    }
+
     box.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center">' +
         '<b>' + esc(bus.vehicle_id) + '</b>' +
@@ -669,6 +862,7 @@ function renderFollowedBusCard() {
         '<div><span>' + t('lbl_cur_stop') + '</span><b>' + esc(bus.current_stop_name || bus.current_stop_id || '-') + '</b></div>' +
         '<div><span>' + t('lbl_next_stop') + '</span><b>' + esc(bus.next_stop_name || bus.next_stop_id || '-') + '</b></div>' +
       '</div>' +
+      analyticsHtml +
       '<div style="margin-top:6px;font-size:10px;color:var(--dim)">' + t('lbl_source') + ': ' + esc(bus.telemetry_source || '') + '</div>';
   }
 }
@@ -945,6 +1139,7 @@ window.__MADRID_TWIN_DEBUG__ = {
   setLineFilter: (arr) => presetLineFilter(Array.isArray(arr) ? arr : []),
   applyTwinState: (p) => applyTwinState(p),
   getVehicles: () => state.vehicles,
+  getFollowedVehicleStats: () => state.followedVehicleStats,
   getSavedStops: () => state.savedStops,
   getMap: () => map,
   get map() { return map; }

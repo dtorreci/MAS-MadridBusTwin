@@ -707,7 +707,7 @@ func FetchLiveEMTStopArrivals(
 				if lat != 0 && lon != 0 {
 					dwell := "MOVING"
 					spd := 22.0
-					if a.DistanceBus <= 25 && a.EstimateArrive <= 20 {
+					if a.DistanceBus <= 35 && a.EstimateArrive <= 25 {
 						dwell = "DWELLING_AT_STOP"
 						spd = 0.0
 					}

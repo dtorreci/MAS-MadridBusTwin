@@ -801,6 +801,160 @@
           "description": "ISO-8601 UTC alert creation timestamp."
         }
       ]
+    },
+    {
+      "name": "BusVehicleTripStats",
+      "description": "Bounded per-vehicle daily & current-route operational analytics (retentionMode=count, retentionValue=100, routing=local): completed stops, average/max dwell time on current trip and full-day aggregate, plus past completed trips today.",
+      "emoji": "\ud83d\udcca",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 100,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique EMT bus identifier."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "required": true,
+          "description": "Madrid local service date (YYYY-MM-DD)."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "Canonical EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": true,
+          "description": "Public EMT line short label."
+        },
+        {
+          "name": "headsign",
+          "type": "string",
+          "required": false,
+          "description": "Current route destination headsign."
+        },
+        {
+          "name": "telemetry_source",
+          "type": "string",
+          "required": true,
+          "description": "Provenance of dwell measurements.",
+          "enum": [
+            "LIVE_EMT_API",
+            "GTFS_SCHEDULE_TWIN"
+          ]
+        },
+        {
+          "name": "current_route_id",
+          "type": "string",
+          "required": true,
+          "description": "Current trip/expedition identifier for this vehicle today."
+        },
+        {
+          "name": "current_route_started_at",
+          "type": "string",
+          "required": false,
+          "description": "ISO-8601 UTC timestamp when current route observation started."
+        },
+        {
+          "name": "current_route_stops_done",
+          "type": "integer",
+          "required": true,
+          "description": "Number of completed stops observed on the current route.",
+          "minimum": 0
+        },
+        {
+          "name": "current_route_stops_total",
+          "type": "integer",
+          "required": false,
+          "description": "Total stops on the current route from GTFS catalog.",
+          "minimum": 0
+        },
+        {
+          "name": "current_route_avg_dwell_sec",
+          "type": "number",
+          "required": true,
+          "description": "Mean dwell duration in seconds across completed stops on the current route.",
+          "minimum": 0
+        },
+        {
+          "name": "current_route_max_dwell_sec",
+          "type": "number",
+          "required": false,
+          "description": "Longest dwell duration in seconds on the current route.",
+          "minimum": 0
+        },
+        {
+          "name": "current_route_total_dwell_sec",
+          "type": "number",
+          "required": false,
+          "description": "Cumulative dwell time in seconds on the current route.",
+          "minimum": 0
+        },
+        {
+          "name": "day_routes_completed",
+          "type": "integer",
+          "required": true,
+          "description": "Number of past routes completed by this same vehicle today.",
+          "minimum": 0
+        },
+        {
+          "name": "day_stops_total",
+          "type": "integer",
+          "required": true,
+          "description": "Cumulative completed stops by this same vehicle today across all routes.",
+          "minimum": 0
+        },
+        {
+          "name": "day_avg_dwell_sec",
+          "type": "number",
+          "required": true,
+          "description": "Mean dwell duration in seconds for this same vehicle across the full day.",
+          "minimum": 0
+        },
+        {
+          "name": "day_max_dwell_sec",
+          "type": "number",
+          "required": false,
+          "description": "Longest single stop dwell in seconds recorded for this vehicle today.",
+          "minimum": 0
+        },
+        {
+          "name": "day_total_dwell_sec",
+          "type": "number",
+          "required": false,
+          "description": "Total cumulative dwell seconds for this vehicle today.",
+          "minimum": 0
+        },
+        {
+          "name": "current_route_stops_json",
+          "type": "string",
+          "required": false,
+          "description": "Compact JSON array of completed stop dwell records on the current route."
+        },
+        {
+          "name": "past_routes_json",
+          "type": "string",
+          "required": false,
+          "description": "Compact JSON array of past completed routes today for this vehicle."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC timestamp of latest stats rollup."
+        }
+      ]
     }
   ]
 }
