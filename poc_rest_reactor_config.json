@@ -36,7 +36,7 @@
         },
         "response_map": {
           "access_token": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].accessToken) ? string(resp.body.data[0].accessToken) : (has(resp.body.accessToken) ? string(resp.body.accessToken) : '')",
-          "expires_in_sec": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].tokenSecExpiration) ? int(resp.body.data[0].tokenSecExpiration) : (has(resp.body.tokenSecExpiration) ? int(resp.body.tokenSecExpiration) : 0)",
+          "expires_in_sec": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].tokenSecExpiration) && int(resp.body.data[0].tokenSecExpiration) >= 0 ? int(resp.body.data[0].tokenSecExpiration) : (has(resp.body.tokenSecExpiration) && int(resp.body.tokenSecExpiration) >= 0 ? int(resp.body.tokenSecExpiration) : 0)",
           "auth_status": "resp.status_code == 200 && ((has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].accessToken) && string(resp.body.data[0].accessToken) != '') || (has(resp.body.accessToken) && string(resp.body.accessToken) != '')) ? 'OK' : 'AUTH_ERROR'",
           "stop_ids_csv": "'72,85,188'",
           "checked_at": "now()"
@@ -77,8 +77,8 @@
           "line_id": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].line) ? string(resp.body.data[0].Arrive[0].line) : '001'",
           "line_label": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].line) ? string(resp.body.data[0].Arrive[0].line) : '1'",
           "destination": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].destination) ? string(resp.body.data[0].Arrive[0].destination) : ''",
-          "estimate_arrive_sec": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].estimateArrive) ? int(resp.body.data[0].Arrive[0].estimateArrive) : 0",
-          "distance_bus_m": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].DistanceBus) ? int(resp.body.data[0].Arrive[0].DistanceBus) : 0",
+          "estimate_arrive_sec": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].estimateArrive) && int(resp.body.data[0].Arrive[0].estimateArrive) >= 0 ? int(resp.body.data[0].Arrive[0].estimateArrive) : 0",
+          "distance_bus_m": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].DistanceBus) && int(resp.body.data[0].Arrive[0].DistanceBus) >= 0 ? int(resp.body.data[0].Arrive[0].DistanceBus) : 0",
           "vehicle_id": "has(resp.body.data) && size(resp.body.data) > 0 && has(resp.body.data[0].Arrive) && size(resp.body.data[0].Arrive) > 0 && has(resp.body.data[0].Arrive[0].bus) ? string(int(resp.body.data[0].Arrive[0].bus)) : ''",
           "telemetry_source": "'LIVE_EMT_API'",
           "updated_at": "now()"

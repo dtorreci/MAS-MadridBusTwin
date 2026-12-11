@@ -685,14 +685,22 @@ func FetchLiveEMTStopArrivals(
 			if a.Bus <= 0 {
 				vehID = fmt.Sprintf("emt-live-%s-s%s", lineLabel, stopID)
 			}
+			estSec := a.EstimateArrive
+			if estSec < 0 {
+				estSec = 0
+			}
+			distM := a.DistanceBus
+			if distM < 0 {
+				distM = 0
+			}
 			arr := StopArrivalPayload{
 				StopID:            stopID,
 				StopName:          stopName,
 				LineID:            lineID,
 				LineLabel:         lineLabel,
 				Destination:       strings.TrimSpace(a.Destination),
-				EstimateArriveSec: a.EstimateArrive,
-				DistanceBusM:      a.DistanceBus,
+				EstimateArriveSec: estSec,
+				DistanceBusM:      distM,
 				VehicleID:         vehID,
 				TelemetrySource:   "LIVE_EMT_API",
 				UpdatedAt:         nowISO,
@@ -704,10 +712,10 @@ func FetchLiveEMTStopArrivals(
 			if len(a.Geometry.Coordinates) == 2 {
 				lon := a.Geometry.Coordinates[0]
 				lat := a.Geometry.Coordinates[1]
-				if lat != 0 && lon != 0 {
+				if lat != 0 && lon != 0 && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 {
 					dwell := "MOVING"
 					spd := 22.0
-					if a.DistanceBus <= 35 && a.EstimateArrive <= 25 {
+					if a.DistanceBus >= 0 && a.DistanceBus <= 35 && estSec <= 25 {
 						dwell = "DWELLING_AT_STOP"
 						spd = 0.0
 					}
@@ -726,7 +734,7 @@ func FetchLiveEMTStopArrivals(
 						CurrentStopName: stopName,
 						NextStopID:      stopID,
 						NextStopName:    stopName,
-						ETANextStopSec:  a.EstimateArrive,
+						ETANextStopSec:  estSec,
 						TelemetrySource: "LIVE_EMT_API",
 						UpdatedAt:         nowISO,
 					})

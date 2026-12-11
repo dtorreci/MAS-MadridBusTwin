@@ -745,4 +745,79 @@ func TestNonBlockingOnTriggerAndCleanShutdown(t *testing.T) {
 	}
 }
 
+func TestFetchLiveEMTStopArrivalsClampsNegativeSentinels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"code": "00",
+			"data": [{
+				"Arrive": [
+					{
+						"line": "C2",
+						"stop": "85",
+						"destination": "CIRCULAR 2",
+						"estimateArrive": 67,
+						"DistanceBus": -1,
+						"bus": 5534,
+						"geometry": {"type": "Point", "coordinates": [-3.6989, 40.4059]}
+					},
+					{
+						"line": "27",
+						"stop": "85",
+						"destination": "PLAZA CASTILLA",
+						"estimateArrive": -5,
+						"DistanceBus": -1,
+						"bus": 4102,
+						"geometry": {"type": "Point", "coordinates": [-3.6985, 40.4062]}
+					}
+				],
+				"StopInfo": [{"stopName": "Teatro Circo Price"}]
+			}]
+		}`))
+	}))
+	defer srv.Close()
+
+	cat := &GTFSCatalog{
+		Routes: []RouteInfo{
+			{LineID: "069", LineLabel: "C2"},
+			{LineID: "027", LineLabel: "27"},
+		},
+		Stops: []StopInfo{{StopID: "85", StopName: "Teatro Circo Price"}},
+	}
+	cat.BuildIndices()
+
+	arrs, vehs, err := FetchLiveEMTStopArrivals(t.Context(), srv.Client(), srv.URL+"/stops", "tok", "85", "", cat)
+	if err != nil {
+		t.Fatalf("FetchLiveEMTStopArrivals failed: %v", err)
+	}
+	if len(arrs) != 2 {
+		t.Fatalf("expected 2 arrivals, got %d (%+v)", len(arrs), arrs)
+	}
+	for _, a := range arrs {
+		if a.DistanceBusM < 0 {
+			t.Fatalf("arrival %s has negative DistanceBusM=%d (violates RawStopArrival minimum: 0)", a.VehicleID, a.DistanceBusM)
+		}
+		if a.EstimateArriveSec < 0 {
+			t.Fatalf("arrival %s has negative EstimateArriveSec=%d (violates RawStopArrival minimum: 0)", a.VehicleID, a.EstimateArriveSec)
+		}
+		if a.LineID == "069" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 67) {
+			t.Fatalf("unexpected C2 arrival: %+v", a)
+		}
+		if a.LineID == "027" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 0) {
+			t.Fatalf("unexpected 27 arrival: %+v", a)
+		}
+	}
+	if len(vehs) != 2 {
+		t.Fatalf("expected 2 vehicles, got %d", len(vehs))
+	}
+	for _, v := range vehs {
+		if v.ETANextStopSec < 0 {
+			t.Fatalf("vehicle %s has negative ETANextStopSec=%d", v.VehicleID, v.ETANextStopSec)
+		}
+		if v.DwellState != "MOVING" {
+			t.Fatalf("vehicle %s with sentinel DistanceBus=-1 must not be classified as %s", v.VehicleID, v.DwellState)
+		}
+	}
+}
+
+
 

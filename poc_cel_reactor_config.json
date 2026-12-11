@@ -31,7 +31,7 @@
           "current_stop_name": "has(payload.current_stop_name) ? string(payload.current_stop_name) : ''",
           "next_stop_id": "has(payload.next_stop_id) ? string(payload.next_stop_id) : ''",
           "next_stop_name": "has(payload.next_stop_name) ? string(payload.next_stop_name) : ''",
-          "eta_next_stop_sec": "has(payload.eta_next_stop_sec) ? int(payload.eta_next_stop_sec) : 0",
+          "eta_next_stop_sec": "has(payload.eta_next_stop_sec) && int(payload.eta_next_stop_sec) >= 0 ? int(payload.eta_next_stop_sec) : 0",
           "telemetry_source": "has(payload.telemetry_source) && string(payload.telemetry_source) in ['LIVE_EMT_API', 'GTFS_SCHEDULE_TWIN'] ? string(payload.telemetry_source) : 'GTFS_SCHEDULE_TWIN'",
           "updated_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
         }
@@ -50,8 +50,8 @@
           "line_id": "string(payload.line_id).trim()",
           "line_label": "has(payload.line_label) && string(payload.line_label).trim() != '' ? string(payload.line_label).trim() : string(payload.line_id).trim()",
           "destination": "has(payload.destination) ? string(payload.destination) : ''",
-          "estimate_arrive_sec": "int(payload.estimate_arrive_sec)",
-          "distance_bus_m": "has(payload.distance_bus_m) ? int(payload.distance_bus_m) : 0",
+          "estimate_arrive_sec": "int(payload.estimate_arrive_sec) >= 0 ? int(payload.estimate_arrive_sec) : 0",
+          "distance_bus_m": "has(payload.distance_bus_m) && int(payload.distance_bus_m) >= 0 ? int(payload.distance_bus_m) : 0",
           "vehicle_id": "has(payload.vehicle_id) ? string(payload.vehicle_id) : ''",
           "telemetry_source": "has(payload.telemetry_source) && string(payload.telemetry_source) in ['LIVE_EMT_API', 'GTFS_SCHEDULE_TWIN'] ? string(payload.telemetry_source) : 'GTFS_SCHEDULE_TWIN'",
           "updated_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"

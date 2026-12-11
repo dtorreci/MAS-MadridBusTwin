@@ -234,9 +234,10 @@ fi
 
 wait_bindu_ready() {
   sleep 4
-  for _ in $(seq 1 30); do
-    if (exec 3<>/dev/tcp/127.0.0.1/9444) 2>/dev/null; then
+  for _ in $(seq 1 90); do
+    if (exec 3<>/dev/tcp/127.0.0.1/18080) 2>/dev/null && (exec 4<>/dev/tcp/127.0.0.1/9444) 2>/dev/null; then
       exec 3>&-
+      exec 4>&-
       return 0
     fi
     sleep 0.5

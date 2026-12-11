@@ -597,6 +597,20 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 	nowObs := time.Now().UTC()
 	statsEmitted := 0
 	for _, v := range selectedVehicles {
+		bearing := v.BearingDeg
+		if bearing < 0 {
+			bearing = 0
+		} else if bearing > 360 {
+			bearing = 360
+		}
+		speed := v.SpeedKMH
+		if speed < 0 {
+			speed = 0
+		}
+		etaNext := v.ETANextStopSec
+		if etaNext < 0 {
+			etaNext = 0
+		}
 		out = append(out, sdk.Message{
 			Type: "RawBusTelemetry",
 			Payload: map[string]any{
@@ -607,14 +621,14 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 				"headsign":          v.Headsign,
 				"latitude":          v.Latitude,
 				"longitude":         v.Longitude,
-				"bearing_deg":       v.BearingDeg,
-				"speed_kmh":         v.SpeedKMH,
+				"bearing_deg":       bearing,
+				"speed_kmh":         speed,
 				"dwell_state":       v.DwellState,
 				"current_stop_id":   v.CurrentStopID,
 				"current_stop_name": v.CurrentStopName,
 				"next_stop_id":      v.NextStopID,
 				"next_stop_name":    v.NextStopName,
-				"eta_next_stop_sec": v.ETANextStopSec,
+				"eta_next_stop_sec": etaNext,
 				"telemetry_source":  v.TelemetrySource,
 				"updated_at":        v.UpdatedAt,
 			},
@@ -650,6 +664,14 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 		mergedArrivals[a.StopID+":"+a.LineID] = a
 	}
 	for _, a := range mergedArrivals {
+		estSec := a.EstimateArriveSec
+		if estSec < 0 {
+			estSec = 0
+		}
+		distM := a.DistanceBusM
+		if distM < 0 {
+			distM = 0
+		}
 		out = append(out, sdk.Message{
 			Type: "RawStopArrival",
 			Payload: map[string]any{
@@ -658,8 +680,8 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 				"line_id":             a.LineID,
 				"line_label":          a.LineLabel,
 				"destination":         a.Destination,
-				"estimate_arrive_sec": a.EstimateArriveSec,
-				"distance_bus_m":      a.DistanceBusM,
+				"estimate_arrive_sec": estSec,
+				"distance_bus_m":      distM,
 				"vehicle_id":          a.VehicleID,
 				"telemetry_source":    a.TelemetrySource,
 				"updated_at":          a.UpdatedAt,
