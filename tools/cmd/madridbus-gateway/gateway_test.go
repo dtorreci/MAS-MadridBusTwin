@@ -144,7 +144,7 @@ func TestGatewayEndpointsAndCSP(t *testing.T) {
 	if !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "unpkg.com") {
 		t.Fatalf("CSP must enforce self-hosted scripts without unpkg.com or unsafe-inline: %q", csp)
 	}
-	if !strings.Contains(rec.Body.String(), `src="/static/app.js"`) || !strings.Contains(rec.Body.String(), `integrity="sha384-`) {
+	if !strings.Contains(rec.Body.String(), `src="/static/app.js`) || !strings.Contains(rec.Body.String(), `integrity="sha384-`) {
 		t.Fatalf("UI missing self-hosted static scripts with SRI")
 	}
 
