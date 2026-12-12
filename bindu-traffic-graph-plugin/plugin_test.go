@@ -597,20 +597,24 @@ func TestBootstrapModelCargaSensitivity(t *testing.T) {
 }
 
 func TestObservationLabelQualityGuards(t *testing.T) {
-	// 1. Sentinel & distance validation: ETA=0 at 3000m or 0/0 must be rejected.
-	if isValidStopArrival(0, 3000) {
+	// 1. Sentinel & distance validation: ETA=0 at 3000m or flagged sentinel must be rejected,
+	//    while a real bus right at the stop (ETA=0, dist=0, is_sentinel=false) is accepted.
+	if isValidStopArrival(0, 3000, false) {
 		t.Fatalf("expected ETA=0 at 3000m to be rejected")
 	}
-	if isValidStopArrival(0, 0) {
-		t.Fatalf("expected ETA=0 at distance=0 to be rejected")
+	if isValidStopArrival(0, 0, true) {
+		t.Fatalf("expected flagged sentinel (0/0, is_sentinel=true) to be rejected")
 	}
-	if isValidStopArrival(-1, 100) {
+	if !isValidStopArrival(0, 0, false) {
+		t.Fatalf("expected real bus at stop (ETA=0, dist=0, is_sentinel=false) to be accepted")
+	}
+	if isValidStopArrival(-1, 100, false) {
 		t.Fatalf("expected negative ETA sentinel to be rejected")
 	}
-	if !isValidStopArrival(0, 50) {
+	if !isValidStopArrival(0, 50, false) {
 		t.Fatalf("expected dwelling bus (ETA=0, dist=50m) to be accepted")
 	}
-	if !isValidStopArrival(15, 0) {
+	if !isValidStopArrival(15, 0, false) {
 		t.Fatalf("expected arriving bus (ETA=15, dist=0) to be accepted")
 	}
 
@@ -674,5 +678,45 @@ func TestObservationLabelQualityGuards(t *testing.T) {
 	}, t0.Add(300*time.Second))
 	if p.obsLogger.Count() != 0 {
 		t.Fatalf("expected stale prediction (>20m) not to produce observation")
+	}
+
+	// 5. Segment-level delay must NOT be extrapolated 4x to full corridor; BPR & RouteT0 scale down to segment.
+	p.mu.Lock()
+	p.latestPredByLine["501|OUTBOUND"] = cachedLinePred{
+		UpdatedAt: t0,
+		Item: BusDelayPredictionItem{
+			LineID: "501", LineLabel: "N1", Direction: "outbound",
+			ScheduledETASec: 960, // 4x segment (240s)
+			BPRDelaySec:     120, // should scale down to 30s for 240s segment
+			Features:        DelayMLFeatures{BPRDelaySec: 120, RouteT0Sec: 960, MeanCarga: 55},
+		},
+	}
+	p.mu.Unlock()
+	p.recordArrivalObservation(map[string]any{
+		"line_id": "501", "stop_id": "B1", "vehicle_id": "v2",
+		"telemetry_source": "LIVE_EMT_API", "estimate_arrive_sec": 0, "distance_bus_m": 0,
+		"updated_at": t0.Format(time.RFC3339),
+	}, t0)
+	p.recordArrivalObservation(map[string]any{
+		"line_id": "501", "stop_id": "B2", "vehicle_id": "v2",
+		"telemetry_source": "LIVE_EMT_API", "estimate_arrive_sec": 0, "distance_bus_m": 0,
+		"updated_at": t0.Add(300 * time.Second).Format(time.RFC3339),
+	}, t0.Add(300*time.Second))
+	if p.obsLogger.Count() != 1 {
+		t.Fatalf("expected 1 segment observation (with real 0/0 arrival), got %d", p.obsLogger.Count())
+	}
+	obsBytes, err := os.ReadFile(p.obsLogger.Path())
+	if err != nil {
+		t.Fatalf("read obs file: %v", err)
+	}
+	var rec MLObservationRecord
+	if err := json.Unmarshal(bytes.TrimSpace(obsBytes), &rec); err != nil {
+		t.Fatalf("unmarshal obs: %v", err)
+	}
+	if rec.ObservedDelaySec != 60 {
+		t.Fatalf("expected unscaled segment ObservedDelaySec=60 (not 240), got %d", rec.ObservedDelaySec)
+	}
+	if rec.BPRDelaySec != 30 || rec.Features.BPRDelaySec != 30 || rec.Features.RouteT0Sec != 240 {
+		t.Fatalf("expected segment-scaled BPR=30 and RouteT0=240, got bpr=%d feat_bpr=%.0f feat_t0=%.0f", rec.BPRDelaySec, rec.Features.BPRDelaySec, rec.Features.RouteT0Sec)
 	}
 }

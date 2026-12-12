@@ -799,10 +799,10 @@ func TestFetchLiveEMTStopArrivalsClampsNegativeSentinels(t *testing.T) {
 		if a.EstimateArriveSec < 0 {
 			t.Fatalf("arrival %s has negative EstimateArriveSec=%d (violates RawStopArrival minimum: 0)", a.VehicleID, a.EstimateArriveSec)
 		}
-		if a.LineID == "069" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 67) {
+		if a.LineID == "069" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 67 || !a.IsSentinel) {
 			t.Fatalf("unexpected C2 arrival: %+v", a)
 		}
-		if a.LineID == "027" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 0) {
+		if a.LineID == "027" && (a.DistanceBusM != 0 || a.EstimateArriveSec != 0 || !a.IsSentinel) {
 			t.Fatalf("unexpected 27 arrival: %+v", a)
 		}
 	}

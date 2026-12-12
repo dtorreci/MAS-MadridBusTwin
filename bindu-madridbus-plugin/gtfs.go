@@ -829,6 +829,7 @@ type StopArrivalPayload struct {
 	DistanceBusM      int    `json:"distance_bus_m"`
 	VehicleID         string `json:"vehicle_id"`
 	TelemetrySource   string `json:"telemetry_source"`
+	IsSentinel        bool   `json:"is_sentinel,omitempty"`
 	UpdatedAt         string `json:"updated_at"`
 }
 

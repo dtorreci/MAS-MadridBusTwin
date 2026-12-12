@@ -54,6 +54,7 @@
           "distance_bus_m": "has(payload.distance_bus_m) && int(payload.distance_bus_m) >= 0 ? int(payload.distance_bus_m) : 0",
           "vehicle_id": "has(payload.vehicle_id) ? string(payload.vehicle_id) : ''",
           "telemetry_source": "has(payload.telemetry_source) && string(payload.telemetry_source) in ['LIVE_EMT_API', 'GTFS_SCHEDULE_TWIN'] ? string(payload.telemetry_source) : 'GTFS_SCHEDULE_TWIN'",
+          "is_sentinel": "has(payload.is_sentinel) && bool(payload.is_sentinel)",
           "updated_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
         }
       },

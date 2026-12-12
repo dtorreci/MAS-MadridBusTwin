@@ -686,6 +686,7 @@ func FetchLiveEMTStopArrivals(
 				vehID = fmt.Sprintf("emt-live-%s-s%s", lineLabel, stopID)
 			}
 			estSec := a.EstimateArrive
+			isSentinel := a.EstimateArrive < 0 || a.DistanceBus < 0
 			if estSec < 0 {
 				estSec = 0
 			}
@@ -703,6 +704,7 @@ func FetchLiveEMTStopArrivals(
 				DistanceBusM:      distM,
 				VehicleID:         vehID,
 				TelemetrySource:   "LIVE_EMT_API",
+				IsSentinel:        isSentinel,
 				UpdatedAt:         nowISO,
 			}
 			if prev, exists := bestArr[lineID]; !exists || arr.EstimateArriveSec < prev.EstimateArriveSec {

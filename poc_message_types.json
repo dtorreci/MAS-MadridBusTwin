@@ -499,6 +499,12 @@
           ]
         },
         {
+          "name": "is_sentinel",
+          "type": "boolean",
+          "required": false,
+          "description": "True when EMT returned negative sentinel values before zero-clamping."
+        },
+        {
           "name": "updated_at",
           "type": "string",
           "required": true,
@@ -712,6 +718,12 @@
             "LIVE_EMT_API",
             "GTFS_SCHEDULE_TWIN"
           ]
+        },
+        {
+          "name": "is_sentinel",
+          "type": "boolean",
+          "required": false,
+          "description": "True when EMT returned negative sentinel values before zero-clamping."
         },
         {
           "name": "updated_at",

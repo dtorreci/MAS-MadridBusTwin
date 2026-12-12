@@ -23,7 +23,7 @@ const (
 	BatchIngestionTimeout    = 180 * time.Second
 )
 
-var defaultPriorityStops = []string{"72", "85", "188"} // Cibeles 72, Atocha 85, Moncloa 188
+var defaultPriorityStops = []string{"72", "65", "66", "62", "85", "188"} // Castellana consecutive stops (72->65->66->62) + Atocha 85 + Moncloa 188
 
 type MadridBusPlugin struct {
 	artifactsDir      string
@@ -684,6 +684,7 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 				"distance_bus_m":      distM,
 				"vehicle_id":          a.VehicleID,
 				"telemetry_source":    a.TelemetrySource,
+				"is_sentinel":         a.IsSentinel,
 				"updated_at":          a.UpdatedAt,
 			},
 		})

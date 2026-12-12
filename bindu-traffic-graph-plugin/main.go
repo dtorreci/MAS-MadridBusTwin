@@ -362,7 +362,8 @@ func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, no
 	}
 	estArrive := payloadInt(payload["estimate_arrive_sec"])
 	distM := payloadInt(payload["distance_bus_m"])
-	if !isValidStopArrival(estArrive, distM) {
+	isSentinel, _ := payload["is_sentinel"].(bool)
+	if !isValidStopArrival(estArrive, distM, isSentinel) {
 		return
 	}
 	obsTime := now
@@ -429,41 +430,41 @@ func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, no
 		return
 	}
 
-	segDelay := float64(actualSec - schedSegSec)
-	scale := 1.0
-	if pred.ScheduledETASec > schedSegSec {
-		scale = float64(pred.ScheduledETASec) / float64(schedSegSec)
-		if scale > 4.0 {
-			scale = 4.0
-		}
+	segDelay := actualSec - schedSegSec
+	if segDelay < -180 {
+		segDelay = -180
 	}
-	obsDelay := int(math.Round(segDelay * scale))
-	if obsDelay < -180 {
-		obsDelay = -180
+	if segDelay > 3600 {
+		segDelay = 3600
 	}
-	if obsDelay > 3600 {
-		obsDelay = 3600
+	segRatio := 1.0
+	if pred.ScheduledETASec > schedSegSec && pred.ScheduledETASec > 0 {
+		segRatio = float64(schedSegSec) / float64(pred.ScheduledETASec)
 	}
+	segBPRDelay := int(math.Round(float64(pred.BPRDelaySec) * segRatio))
+	segFeatures := pred.Features
+	segFeatures.BPRDelaySec = float64(segBPRDelay)
+	segFeatures.RouteT0Sec = float64(schedSegSec)
 	_ = p.obsLogger.Append(MLObservationRecord{
 		ObsVersion:       CurrentObsVersion,
 		Timestamp:        obsTime.Format(time.RFC3339),
 		LineID:           lineID,
 		StopID:           stopID,
-		Features:         pred.Features,
-		BPRDelaySec:      pred.BPRDelaySec,
-		ObservedDelaySec: obsDelay,
-		ResidualSec:      obsDelay - pred.BPRDelaySec,
+		Features:         segFeatures,
+		BPRDelaySec:      segBPRDelay,
+		ObservedDelaySec: segDelay,
+		ResidualSec:      segDelay - segBPRDelay,
 	})
 }
 
-func isValidStopArrival(estArrive, distM int) bool {
-	if estArrive < 0 || distM < 0 || distM > 400 {
+func isValidStopArrival(estArrive, distM int, isSentinel bool) bool {
+	if isSentinel || estArrive < 0 || distM < 0 || distM > 400 {
 		return false
 	}
-	if distM > 0 && distM <= 150 && estArrive <= 120 {
+	if distM <= 150 && estArrive <= 120 {
 		return true
 	}
-	return estArrive > 0 && estArrive <= 45
+	return estArrive <= 45
 }
 
 func payloadInt(raw any) int {
