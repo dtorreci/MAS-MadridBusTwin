@@ -72,11 +72,20 @@ type TrafficGraphArtifact struct {
 
 // RawSensorMeta holds normalized sensor metadata before snapping.
 type RawSensorMeta struct {
-	Idelem       string
-	Lat          float64
-	Lon          float64
-	IntensitySat int
-	Description  string
+	Idelem             string
+	Lat                float64
+	Lon                float64
+	IntensitySat       int
+	Description        string
+	ExpectedBearingDeg float64
+	HasExpectedBearing bool
+}
+
+// SnapStats summarizes directional sensor-to-edge snapping quality.
+type SnapStats struct {
+	SnappedSensors        int `json:"snapped_sensors"`
+	RejectedAngleMismatch int `json:"rejected_angle_mismatch"`
+	AmbiguousCandidates   int `json:"ambiguous_candidates"`
 }
 
 // ParseCommaFloat parses a numeric string that may use a Spanish decimal comma (e.g. "436004,103").

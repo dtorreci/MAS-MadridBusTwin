@@ -56,6 +56,7 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/stops/saved", g.handleSavedStops)
 	mux.HandleFunc("/api/v1/traffic/corridors", g.handleTrafficCorridors)
 	mux.HandleFunc("/api/v1/traffic/state", g.handleTrafficState)
+	mux.HandleFunc("/api/v1/traffic/ml-metrics", g.handleTrafficMLMetrics)
 	mux.HandleFunc("/api/v1/alerts/test-whatsapp", g.handleTestWhatsApp)
 	mux.Handle("/static/", staticFileHandler())
 	mux.HandleFunc("/favicon.ico", g.handleFavicon)
@@ -618,6 +619,73 @@ func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Reques
 		"predictions":  predictions,
 		"alerts":       alerts,
 	})
+}
+
+func (g *GatewayServer) handleTrafficMLMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	var (
+		binduSQLOK bool
+		metrics    *MLModelMetricsState
+	)
+	if g.Backend != nil {
+		if rows, err := g.Backend.QuerySQL(BuildLatestMLModelMetricsSQL()); err == nil {
+			binduSQLOK = true
+			metrics = decodeMLModelMetricsRows(rows)
+		}
+	}
+	if metrics == nil && g.Artifacts != nil {
+		metrics = loadMLMetricsFallback(filepath.Join(g.Artifacts.Dir(), "traffic", "delay_ml_model.json"))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"bindu_sql_ok": binduSQLOK,
+		"metrics":      metrics,
+	})
+}
+
+func loadMLMetricsFallback(modelPath string) *MLModelMetricsState {
+	raw, err := os.ReadFile(modelPath)
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Version        string               `json:"version"`
+		FeatureNames   []string             `json:"feature_names"`
+		TreeCount      int                  `json:"tree_count"`
+		NumRealSamples int                  `json:"num_real_samples"`
+		TrainedAt      string               `json:"trained_at"`
+		LastMetrics    *MLModelMetricsState `json:"last_metrics"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	if doc.LastMetrics != nil && doc.LastMetrics.ModelVersion != "" {
+		m := *doc.LastMetrics
+		m.Source = "artifact_fallback"
+		return &m
+	}
+	if doc.Version == "" {
+		return nil
+	}
+	phase := "prior_only"
+	if doc.NumRealSamples >= 200 {
+		phase = "pure_real"
+	} else if doc.NumRealSamples >= 50 {
+		phase = "hybrid"
+	}
+	return &MLModelMetricsState{
+		ModelVersion:          doc.Version,
+		FeatureCount:          len(doc.FeatureNames),
+		TreeCount:             doc.TreeCount,
+		TrainingPhase:         phase,
+		RealObservationsCount: doc.NumRealSamples,
+		DwellFeatureEnabled:   len(doc.FeatureNames) >= 19,
+		TrainedAtUTC:          doc.TrainedAt,
+		Source:                "artifact_fallback",
+	}
 }
 
 func bytesTrimSpace(b []byte) []byte {

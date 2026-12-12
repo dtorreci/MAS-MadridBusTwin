@@ -549,20 +549,52 @@ func ParseSensorsCSV(r io.Reader) ([]RawSensorMeta, error) {
 
 // SnapSensorsToGraph snaps each sensor idelem to its nearest directed OSM edge within maxDistM.
 func SnapSensorsToGraph(net *OSMNetwork, sensors []RawSensorMeta, maxDistM float64) []SnappedSensor {
+	snapped, _ := SnapSensorsToGraphWithStats(net, sensors, maxDistM)
+	return snapped
+}
+
+// SnapSensorsToGraphWithStats snaps each sensor to a directed OSM edge using distance,
+// directional bearing (>45 deg mismatch penalty/rejection), and road hierarchy prioritization.
+func SnapSensorsToGraphWithStats(net *OSMNetwork, sensors []RawSensorMeta, maxDistM float64) ([]SnappedSensor, SnapStats) {
 	snapped := make([]SnappedSensor, 0, len(sensors))
+	var stats SnapStats
 	for _, s := range sensors {
 		candidates := net.NearbyEdges(s.Lon, s.Lat)
+		expBearing, hasBearing := inferSensorBearing(s)
 		bestIdx := -1
+		bestScore := math.MaxFloat64
 		bestDist := maxDistM
+		withinRadius := 0
+		sawAngleMismatch := false
+
 		for _, eIdx := range candidates {
 			e := net.Edges[eIdx]
 			d := minDistToPolylineM(s.Lon, s.Lat, e.Coords)
-			if d < bestDist {
+			if d >= maxDistM {
+				continue
+			}
+			withinRadius++
+			score := d + highwayTierPenalty(e.Highway)
+			if hasBearing {
+				angDiff := angularDiffDeg(expBearing, e.BearingDeg)
+				if angDiff > 45.0 {
+					sawAngleMismatch = true
+					score += 50.0 + (angDiff - 45.0)
+				}
+			}
+			if score < bestScore {
+				bestScore = score
 				bestDist = d
 				bestIdx = eIdx
 			}
 		}
-		if bestIdx >= 0 {
+		if withinRadius > 1 {
+			stats.AmbiguousCandidates++
+		}
+		if sawAngleMismatch {
+			stats.RejectedAngleMismatch++
+		}
+		if bestIdx >= 0 && bestScore < maxDistM+30.0 {
 			snapped = append(snapped, SnappedSensor{
 				Idelem:       s.Idelem,
 				EdgeID:       net.Edges[bestIdx].EdgeID,
@@ -574,7 +606,57 @@ func SnapSensorsToGraph(net *OSMNetwork, sensors []RawSensorMeta, maxDistM float
 		}
 	}
 	sort.Slice(snapped, func(i, j int) bool { return snapped[i].Idelem < snapped[j].Idelem })
-	return snapped
+	stats.SnappedSensors = len(snapped)
+	return snapped, stats
+}
+
+func inferSensorBearing(s RawSensorMeta) (float64, bool) {
+	if s.HasExpectedBearing {
+		b := math.Mod(s.ExpectedBearingDeg, 360.0)
+		if b < 0 {
+			b += 360.0
+		}
+		return b, true
+	}
+	desc := strings.ToUpper(strings.TrimSpace(s.Description))
+	if desc == "" {
+		return 0, false
+	}
+	switch {
+	case strings.Contains(desc, "S-N") || strings.Contains(desc, "SENTIDO NORTE") || strings.Contains(desc, "DIR. NORTE"):
+		return 0.0, true
+	case strings.Contains(desc, "N-S") || strings.Contains(desc, "SENTIDO SUR") || strings.Contains(desc, "DIR. SUR"):
+		return 180.0, true
+	case strings.Contains(desc, "O-E") || strings.Contains(desc, "W-E") || strings.Contains(desc, "SENTIDO ESTE"):
+		return 90.0, true
+	case strings.Contains(desc, "E-O") || strings.Contains(desc, "E-W") || strings.Contains(desc, "SENTIDO OESTE"):
+		return 270.0, true
+	default:
+		return 0, false
+	}
+}
+
+func angularDiffDeg(a, b float64) float64 {
+	diff := math.Abs(a - b)
+	if diff > 180.0 {
+		diff = 360.0 - diff
+	}
+	return diff
+}
+
+func highwayTierPenalty(hw string) float64 {
+	switch strings.ToLower(strings.TrimSpace(hw)) {
+	case "motorway", "trunk", "primary", "busway":
+		return 0.0
+	case "secondary", "tertiary":
+		return 6.0
+	case "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link":
+		return 12.0
+	case "service", "residential", "unclassified", "living_street":
+		return 25.0
+	default:
+		return 10.0
+	}
 }
 
 func minDistToPolylineM(lon, lat float64, coords [][2]float64) float64 {

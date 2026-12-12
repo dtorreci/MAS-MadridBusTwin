@@ -197,6 +197,36 @@
           ]
         }
       }
+    },
+    {
+      "$type": "DashboardDefinition",
+      "$group": "dashboard",
+      "$producer": "madridbus-traffic-ml-observability",
+      "$id": "madridbus-traffic-ml-observability",
+      "fields": {
+        "id": "madridbus-traffic-ml-observability",
+        "name": "\ud83d\udcc8 MAS-MadridBusTwin \u2014 Traffic & ML Delay Observability",
+        "query": {
+          "sql": "SELECT 'ML_METRICS' AS section, \"$when\" AS recorded_at, json_extract(raw_json, '$.fields.training_phase') AS subject, printf('BPR %.1fs vs GBDT %.1fs (%+.1f%%)', CAST(json_extract(raw_json, '$.fields.bpr_only_mae_sec') AS REAL), CAST(json_extract(raw_json, '$.fields.gbdt_mae_sec') AS REAL), CAST(json_extract(raw_json, '$.fields.mae_improvement_pct') AS REAL)) AS metric_summary, CAST(json_extract(raw_json, '$.fields.real_observations_count') AS INTEGER) AS volume_or_delay, json_extract(raw_json, '$.fields.model_version') AS detail FROM v_messages WHERE \"$type\" = 'MLModelMetrics' UNION ALL SELECT 'CONGESTED_CORRIDOR' AS section, \"$when\" AS recorded_at, json_extract(raw_json, '$.fields.corridor_name') AS subject, printf('Congestion %.2fx | P90 %.2f', CAST(json_extract(raw_json, '$.fields.congestion_index') AS REAL), CAST(json_extract(raw_json, '$.fields.p90_congestion') AS REAL)) AS metric_summary, CAST(json_extract(raw_json, '$.fields.affected_lines_count') AS INTEGER) AS volume_or_delay, CASE WHEN json_extract(raw_json, '$.fields.has_active_incident') = 1 THEN 'INCIDENT' ELSE 'FLOW' END AS detail FROM v_messages WHERE \"$type\" = 'CorridorTrafficState' UNION ALL SELECT 'DELAY_PREDICTION' AS section, \"$when\" AS recorded_at, 'Line ' || COALESCE(NULLIF(json_extract(raw_json, '$.fields.line_label'), ''), json_extract(raw_json, '$.fields.line_id')) || ' -> ' || json_extract(raw_json, '$.fields.target_stop_id') AS subject, printf('+%ds (conf %.2f)', CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), CAST(json_extract(raw_json, '$.fields.ml_confidence') AS REAL)) AS metric_summary, CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER) AS volume_or_delay, COALESCE(json_extract(raw_json, '$.fields.prediction_explanation'), '') AS detail FROM v_messages WHERE \"$type\" = 'BusDelayPrediction' UNION ALL SELECT 'DELAY_ALERT' AS section, \"$when\" AS recorded_at, COALESCE(json_extract(raw_json, '$.fields.severity'), 'WARNING') || ' Line ' || COALESCE(NULLIF(json_extract(raw_json, '$.fields.line_label'), ''), json_extract(raw_json, '$.fields.line_id')) AS subject, COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS metric_summary, CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER) AS volume_or_delay, COALESCE(json_extract(raw_json, '$.fields.alert_category'), 'NONE') AS detail FROM v_messages WHERE \"$type\" = 'BusDelayAlert' ORDER BY recorded_at DESC LIMIT 60"
+        },
+        "labels": {
+          "section": "Stream",
+          "recorded_at": "Timestamp",
+          "subject": "Model / Corridor / Line",
+          "metric_summary": "MAE Comparison / Status",
+          "volume_or_delay": "Obs / Delay (s)",
+          "detail": "Details"
+        },
+        "view": {
+          "type": "table",
+          "title": "ML Hold-Out Metrics (BPR vs GBDT), Congested Corridors & Active Delay Alerts",
+          "chart_type": "table",
+          "x": "recorded_at",
+          "y": [
+            "volume_or_delay"
+          ]
+        }
+      }
     }
   ]
 }

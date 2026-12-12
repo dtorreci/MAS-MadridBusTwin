@@ -1,6 +1,6 @@
 # Bindu Core — Official ISO/IEC Conformance Audit Report
 
-> **Status: CONFORMANT** | **Engine Version:** `0.52.520` | **Audit Date:** `2026-12-10T17:27:00Z`
+> **Status: CONFORMANT** | **Engine Version:** `0.52.520` | **Audit Date:** `2026-12-12T13:47:34Z`
 
 ---
 
@@ -29,7 +29,7 @@
 #### [PASS] Mutual Certificate Authentication & Sovereign Root CA (`IEC62443-4-2-CR-2.1`)
 - **Standard Clause:** FR 3 - Communication Integrity (mTLS 1.3)
 - **Verification Details:** All peer-to-peer mesh tunnels require mutual TLS 1.3 certificates verified against internal Root CA.
-- **Empirical Evidence:** `Verified Root CA certificate present at ~/.bindu/root/runtime/tls/ca.crt.`
+- **Empirical Evidence:** `Verified Root CA certificate present at /home/dtorreci/.bindu/root/runtime/tls/ca.crt.`
 
 #### [PASS] Leaf Client Role Isolation Contract (`IEC62443-4-2-CR-3.1`)
 - **Standard Clause:** FR 5 - Network Segmentation (Role Isolation)
@@ -58,7 +58,7 @@
 #### [PASS] Sub-microsecond Google CEL Kinetic Horn Clause Evaluation (`ISO25010-PE-1`)
 - **Standard Clause:** Performance Efficiency - Time Behavior
 - **Verification Details:** Empirical in-process celext kinetic evaluation latency: 0.10 µs/event (Benchmark threshold: < 5.0 µs).
-- **Empirical Evidence:** `Live probe executed 2,000 iterations in 0.202 ms (> 10,000 ev/s/core capacity).`
+- **Empirical Evidence:** `Live probe executed 2,000 iterations in 0.194 ms (> 10,000 ev/s/core capacity).`
 
 #### [PASS] Go-Native Single-Heap Sub-15W Memory Footprint (`ISO25010-PE-2`)
 - **Standard Clause:** Performance Efficiency - Resource Utilization

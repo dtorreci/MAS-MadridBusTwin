@@ -1287,6 +1287,103 @@
           "description": "ISO-8601 UTC timestamp."
         }
       ]
+    },
+    {
+      "name": "MLModelMetrics",
+      "description": "Hold-out evaluation metrics comparing pure BPR physics baseline against the 19-feature GBDT delay predictor after bootstrap or auto-retrain.",
+      "emoji": "\ud83d\udcc8",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 50,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "model_version",
+          "type": "string",
+          "required": true,
+          "description": "Trained GBDT model version identifier."
+        },
+        {
+          "name": "feature_count",
+          "type": "integer",
+          "required": true,
+          "description": "Number of input features in the GBDT model (19 in v1.3.0)."
+        },
+        {
+          "name": "tree_count",
+          "type": "integer",
+          "required": true,
+          "description": "Number of gradient boosted trees in the ensemble."
+        },
+        {
+          "name": "training_phase",
+          "type": "string",
+          "required": true,
+          "description": "Training regime: prior_only, hybrid, or pure_real.",
+          "enum": [
+            "prior_only",
+            "hybrid",
+            "pure_real"
+          ]
+        },
+        {
+          "name": "real_observations_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total real BusStopArrival observations available at training time."
+        },
+        {
+          "name": "validation_samples",
+          "type": "integer",
+          "required": true,
+          "description": "Number of temporal hold-out samples used to evaluate BPR vs GBDT."
+        },
+        {
+          "name": "bpr_only_mae_sec",
+          "type": "number",
+          "required": true,
+          "description": "Mean Absolute Error (seconds) of the pure BPR physics baseline on the validation split."
+        },
+        {
+          "name": "bpr_only_rmse_sec",
+          "type": "number",
+          "required": true,
+          "description": "Root Mean Squared Error (seconds) of the pure BPR physics baseline on the validation split."
+        },
+        {
+          "name": "gbdt_mae_sec",
+          "type": "number",
+          "required": true,
+          "description": "Mean Absolute Error (seconds) of the GBDT ensemble on the validation split."
+        },
+        {
+          "name": "gbdt_rmse_sec",
+          "type": "number",
+          "required": true,
+          "description": "Root Mean Squared Error (seconds) of the GBDT ensemble on the validation split."
+        },
+        {
+          "name": "mae_improvement_pct",
+          "type": "number",
+          "required": true,
+          "description": "Relative MAE reduction (%) of GBDT over pure BPR baseline."
+        },
+        {
+          "name": "dwell_feature_enabled",
+          "type": "boolean",
+          "required": true,
+          "description": "Whether observed route and daily dwell-time features are active."
+        },
+        {
+          "name": "trained_at_utc",
+          "type": "string",
+          "required": true,
+          "description": "RFC3339 UTC timestamp when training and evaluation completed."
+        }
+      ]
     }
   ]
 }

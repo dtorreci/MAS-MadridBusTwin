@@ -1,6 +1,6 @@
 # MAS-MadridBusTwin — Technical Architecture & Engineering Dossier
 
-> **Solution ID:** `madrid-bus-twin-mas` | **Version:** `1.2.0` | **Platform:** Bindu Sovereign AI Fabric `v0.52.520` | **Core Stack:** Pure Go Stdlib + `bindunet/sdk` + MapLibre GL JS `4.7.1` + deck.gl `9.0.35`
+> **Solution ID:** `madrid-bus-twin-mas` | **Version:** `1.3.0` | **Platform:** Bindu Sovereign AI Fabric `v0.52.520` | **Core Stack:** Pure Go Stdlib + `bindunet/sdk` + MapLibre GL JS `4.7.1` + deck.gl `9.0.35`
 
 ---
 
@@ -23,7 +23,7 @@ Instead of relying on monolithic batch ETL scripts, external Python ML runtimes,
    - Offline graph builder (`tools/cmd/build-madrid-graph`, `tools/pkg/trafficgraph/builder.go`) fuses OpenStreetMap road geometry, EMT bus routes, and Madrid Informo loop detectors (`pm.xml`) into `madrid_traffic_graph.json` (`12 MB`) and `madrid_bus_corridors.geojson` (`6.0 MB`) using a bounded **Network-IDW sparse weight matrix `W`** (`700 m` radius).
    - Live 5-minute traffic engine (`graph_engine.go`) ingests Informo `pm.xml` + Madrid Open Data road incidents (`202062-0-trafico-incidencias-viapublica.xml`) and evaluates congestion via the **Bureau of Public Roads (BPR)** travel-time model with bus-lane priority (`BusLaneGamma = 0.35` vs `SharedLaneGamma = 1.0`).
 4. **Pure-Go GBDT ML Delay Predictor with Online Auto-Retraining & EMT Alert Fusion:**
-   - Extracts a **17-feature vector** (`DelayMLFeatures` in `ml_predictor.go`) combining BPR physics, corridor traffic percentiles (`mean`, `p90`, `max`, `ring`, `delta_carga_15m`), bus-lane coverage, Informo incidents, cyclical time-of-day (`sin`/`cos`), and **5 Spanish NLP alert-fusion features** (`alert_fusion.go`: `manifestacion`, `acto_religioso`, `corte_obras`, `evento_deportivo`, `evento_sociocultural`, `incidente`, `desvio`).
+   - Extracts a **19-feature vector** (`DelayMLFeatures` in `ml_predictor.go`) combining BPR physics, corridor traffic percentiles (`mean`, `p90`, `max`, `ring`, `delta_carga_15m`), bus-lane coverage, Informo incidents, cyclical time-of-day (`sin`/`cos`), **observed route & daily stop dwell times** (`route_avg_dwell_sec`, `daily_avg_dwell_sec` from `vehicle_daily_stats.json`), and **5 Spanish NLP alert-fusion features** (`alert_fusion.go`: `manifestacion`, `acto_religioso`, `corte_obras`, `evento_deportivo`, `evento_sociocultural`, `incidente`, `desvio`), emitting temporal hold-out BPR-vs-GBDT evaluation (`MLModelMetrics`).
    - Runs a **35-tree Gradient Boosted Decision Tree (`GBDT`)** (`max_depth=4`, `lr=0.08`) in pure Go (`ml_trainer.go`), bootstrapping from a 1,400-sample Madrid domain prior and automatically retraining in the background as real `BusStopArrival` observations accumulate in `ml_observations.jsonl` (`>= 50` initial, every `+100` observations, `10 min` cooldown, pure real data at `>= 200` samples), with atomic model replacement (`delay_ml_model.json`).
 5. **Hardened BFF Gateway & Self-Hosted 3D WebGL Viewer (`127.0.0.1:8789`):**
    - `madridbus-gateway` isolates Bindu credentials and SQL endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** and **deck.gl `9.0.35`** locally with **SRI SHA-384** hashes and strict `script-src 'self'` CSP, and supports `--public-readonly` mode for safe exposure via Cloudflare Tunnel.
@@ -103,11 +103,11 @@ flowchart LR
 
 | Component / Path | Bindu Level / Role | Key Responsibilities |
 | :--- | :--- | :--- |
-| [`solution.json`](../solution.json) | Level 3 — Manifest | `MASSolutionSet` (`madrid-bus-twin-mas@1.2.0`) declaring all 19 message types, 6 CEL reactors, 2 REST reactors, 2 BPR plugins, and 6 dashboards. |
+| [`solution.json`](../solution.json) | Level 3 — Manifest | `MASSolutionSet` (`madrid-bus-twin-mas@1.3.0`) declaring all 20 message types, 7 CEL reactors, 2 REST reactors, 2 BPR plugins, and 7 dashboards. |
 | [`poc_message_types.json`](../poc_message_types.json) | Level 0 — Schemas | Ephemeral (`persist: false`) vs. bounded (`retentionMode: "count"`) schemas for telemetry, twins, traffic, ML predictions, and alerts. |
 | [`poc_cel_reactor_config.json`](../poc_cel_reactor_config.json) | Level 2 — CEL | Sub-microsecond twin materializers, 30-minute SQL cooldown delay detector, WhatsApp bridge, and ML/traffic alert triggers. |
 | [`poc_rest_reactor_config.json`](../poc_rest_reactor_config.json) | Level 2 — REST | MobilityLabs v3 scheduled auth (`0 */5 * * * *`) using `secret('EMT_EMAIL')`/`secret('EMT_PASSWORD')` and v2 stop-arrivals reactor. |
-| [`poc_dashboards.json`](../poc_dashboards.json) | Level 2 — Console | 6 native Bindu Console dashboards (`madridbus-fleet-geolocagram`, `madridbus-live-fleet`, `madridbus-stop-arrivals`, `madridbus-batch-runs`, `madridbus-whatsapp-audit`, `madridbus-vehicle-trip-stats`). |
+| [`poc_dashboards.json`](../poc_dashboards.json) | Level 2 — Console | 7 native Bindu Console dashboards (`madridbus-fleet-geolocagram`, `madridbus-live-fleet`, `madridbus-stop-arrivals`, `madridbus-batch-runs`, `madridbus-whatsapp-audit`, `madridbus-vehicle-trip-stats`, `madridbus-traffic-ml-observability`). |
 | [`bindu-madridbus-plugin/`](../bindu-madridbus-plugin) | Level 2 — Go BPR | Catastro 3D tiling, EMT GTFS catalog, GTFS-RT protobuf service alerts, 20s live twin ticker, and `BusVehicleTripStats` dwell tracker. |
 | [`bindu-traffic-graph-plugin/`](../bindu-traffic-graph-plugin) | Level 2 — Go BPR | OSM BPR traffic interpolation, Informo Madrid XML ingestion, EMT alert NLP fusion, pure-Go GBDT ML delay prediction & auto-retraining. |
 | [`tools/cmd/build-madrid-graph/`](../tools/cmd/build-madrid-graph) | Offline CLI | Builds `madrid_traffic_graph.json` (directed OSM graph + sparse IDW matrix `W`) and `madrid_bus_corridors.geojson`. |
@@ -213,6 +213,7 @@ Implemented entirely in pure Go (`ml_predictor.go`, `ml_trainer.go`, `alert_fusi
 | `/api/v1/stops/saved` | `GET`/`POST`/`DELETE` | Saved favorite stops with live `BusStopArrival` ETAs (disabled in `--public-readonly`). |
 | `/api/v1/traffic/corridors` | `GET` | Static/cached OSM bus corridor GeoJSON (`madrid_bus_corridors.geojson`). |
 | `/api/v1/traffic/state` | `GET` | Live `CorridorTrafficState`, `BusDelayPrediction`, and `BusDelayAlert` overlay state. |
+| `/api/v1/traffic/ml-metrics` | `GET` | Read-only latest `MLModelMetrics` snapshot (Bindu SQL or `delay_ml_model.json` fallback). |
 | `/api/v1/alerts/test-whatsapp` | `POST` | Manual WhatsApp bridge test trigger (disabled in `--public-readonly`). |
 
 ### Frontend Security & UX Highlights

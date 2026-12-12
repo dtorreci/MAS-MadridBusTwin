@@ -113,8 +113,9 @@ func main() {
 	}
 	log.Printf("[build_madrid_graph] Normalized sensors: %d", len(rawSensors))
 
-	snapped := trafficgraph.SnapSensorsToGraph(net, rawSensors, 80.0)
-	log.Printf("[build_madrid_graph] Snapped sensors to directed edges: %d", len(snapped))
+	snapped, snapStats := trafficgraph.SnapSensorsToGraphWithStats(net, rawSensors, 80.0)
+	log.Printf("[build_madrid_graph] Snapped sensors: snapped_sensors=%d rejected_angle_mismatch=%d ambiguous_candidates=%d",
+		snapStats.SnappedSensors, snapStats.RejectedAngleMismatch, snapStats.AmbiguousCandidates)
 
 	routes := trafficgraph.MapMatchRoutes(net, &catalog)
 	log.Printf("[build_madrid_graph] Map-matched bus routes: %d", len(routes))

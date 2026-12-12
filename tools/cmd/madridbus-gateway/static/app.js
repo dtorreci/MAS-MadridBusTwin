@@ -133,6 +133,7 @@ const state = {
   trafficEdgeState: {},
   trafficPredictions: [],
   trafficAlerts: [],
+  mlMetrics: null,
   showTrafficLayer: true,
   savedStops: [],
   buildings: { type: 'FeatureCollection', features: [] },
@@ -1156,6 +1157,37 @@ async function fetchTrafficState() {
   } catch (_) {}
 }
 
+async function fetchMLMetrics() {
+  try {
+    const res = await fetch('/api/v1/traffic/ml-metrics');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok) return;
+    state.mlMetrics = data.metrics || null;
+    renderMLMetrics();
+  } catch (_) {}
+}
+
+function renderMLMetrics() {
+  const el = document.getElementById('mlMetricsBadge');
+  if (!el) return;
+  const m = state.mlMetrics;
+  if (!m) {
+    el.style.display = 'none';
+    return;
+  }
+  const phaseLabel = m.training_phase === 'pure_real' ? 'real' : (m.training_phase === 'hybrid' ? 'hybrid' : 'prior');
+  const bprMae = Number(m.bpr_only_mae_sec || 0).toFixed(1);
+  const gbdtMae = Number(m.gbdt_mae_sec || 0).toFixed(1);
+  const imp = Number(m.mae_improvement_pct || 0);
+  const impText = (imp >= 0 ? '+' : '') + imp.toFixed(1) + '%';
+  const metricsText = Number(m.validation_samples || 0) > 0
+    ? ('BPR ' + bprMae + 's vs GBDT ' + gbdtMae + 's (' + impText + ')')
+    : ((m.feature_count || 19) + 'f · ' + (m.real_observations_count || 0) + ' obs');
+  el.innerHTML = '<span class="ml-phase">ML ' + esc(phaseLabel) + '</span><span>' + esc(metricsText) + '</span>';
+  el.style.display = 'flex';
+}
+
 function toggleTrafficLayer() {
   state.showTrafficLayer = !state.showTrafficLayer;
   const btn = document.getElementById('btn-traffic-layer');
@@ -1359,9 +1391,11 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchNetwork();
   fetchTrafficCorridors();
   fetchTrafficState();
+  fetchMLMetrics();
   fetchSavedStops().then(() => fetchTwinState());
   fetchBuildingsForViewport();
   setInterval(fetchTwinState, 5000);
   setInterval(fetchTrafficState, 15000);
+  setInterval(fetchMLMetrics, 30000);
   setInterval(stepClientInterpolation, 500);
 });

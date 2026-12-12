@@ -574,3 +574,69 @@ func decodeBusDelayAlertRows(rows []map[string]any) []BusDelayAlertState {
 	}
 	return out
 }
+
+type MLModelMetricsState struct {
+	ModelVersion          string  `json:"model_version"`
+	FeatureCount          int     `json:"feature_count"`
+	TreeCount             int     `json:"tree_count"`
+	TrainingPhase         string  `json:"training_phase"`
+	RealObservationsCount int     `json:"real_observations_count"`
+	ValidationSamples     int     `json:"validation_samples"`
+	BPROnlyMAESec         float64 `json:"bpr_only_mae_sec"`
+	BPROnlyRMSESec        float64 `json:"bpr_only_rmse_sec"`
+	GBDTMAESec            float64 `json:"gbdt_mae_sec"`
+	GBDTRMSESec           float64 `json:"gbdt_rmse_sec"`
+	MAEImprovementPct     float64 `json:"mae_improvement_pct"`
+	DwellFeatureEnabled   bool    `json:"dwell_feature_enabled"`
+	TrainedAtUTC          string  `json:"trained_at_utc"`
+	Source                string  `json:"source,omitempty"`
+}
+
+func BuildLatestMLModelMetricsSQL() string {
+	return `SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.model_version'), '') AS model_version,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.feature_count') AS INTEGER), 0) AS feature_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.tree_count') AS INTEGER), 0) AS tree_count,
+  COALESCE(json_extract(raw_json, '$.fields.training_phase'), '') AS training_phase,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.real_observations_count') AS INTEGER), 0) AS real_observations_count,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.validation_samples') AS INTEGER), 0) AS validation_samples,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.bpr_only_mae_sec') AS REAL), 0.0) AS bpr_only_mae_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.bpr_only_rmse_sec') AS REAL), 0.0) AS bpr_only_rmse_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.gbdt_mae_sec') AS REAL), 0.0) AS gbdt_mae_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.gbdt_rmse_sec') AS REAL), 0.0) AS gbdt_rmse_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.mae_improvement_pct') AS REAL), 0.0) AS mae_improvement_pct,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.dwell_feature_enabled') AS INTEGER), 0) AS dwell_feature_enabled,
+  COALESCE(json_extract(raw_json, '$.fields.trained_at_utc'), '') AS trained_at_utc
+FROM v_messages
+WHERE "$type" = 'MLModelMetrics'
+ORDER BY datetime("$when") DESC, "$when" DESC
+LIMIT 1`
+}
+
+func decodeMLModelMetricsRows(rows []map[string]any) *MLModelMetricsState {
+	if len(rows) == 0 {
+		return nil
+	}
+	r := rows[0]
+	mv := asString(r["model_version"])
+	if mv == "" && asString(r["training_phase"]) == "" {
+		return nil
+	}
+	return &MLModelMetricsState{
+		ModelVersion:          mv,
+		FeatureCount:          asInt(r["feature_count"]),
+		TreeCount:             asInt(r["tree_count"]),
+		TrainingPhase:         asString(r["training_phase"]),
+		RealObservationsCount: asInt(r["real_observations_count"]),
+		ValidationSamples:     asInt(r["validation_samples"]),
+		BPROnlyMAESec:         asFloat(r["bpr_only_mae_sec"]),
+		BPROnlyRMSESec:        asFloat(r["bpr_only_rmse_sec"]),
+		GBDTMAESec:            asFloat(r["gbdt_mae_sec"]),
+		GBDTRMSESec:           asFloat(r["gbdt_rmse_sec"]),
+		MAEImprovementPct:     asFloat(r["mae_improvement_pct"]),
+		DwellFeatureEnabled:   asInt(r["dwell_feature_enabled"]) != 0,
+		TrainedAtUTC:          asString(r["trained_at_utc"]),
+		Source:                "bindu_sql",
+	}
+}

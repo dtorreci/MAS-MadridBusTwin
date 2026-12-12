@@ -142,6 +142,32 @@
           "summary": "'Severe incident-linked delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min on Line ' + string(payload.line_id) + (has(payload.prediction_explanation) && string(payload.prediction_explanation) != '' ? ' · ' + string(payload.prediction_explanation) : ' (semantic correlation eligible)')",
           "created_at": "now()"
         }
+      },
+      {
+        "reactor_id": "madridbus-ml-drift-alert",
+        "input_message_type": "MLModelMetrics",
+        "cron": "",
+        "trigger_condition": "has(payload.training_phase) && string(payload.training_phase) == 'pure_real' && has(payload.gbdt_mae_sec) && has(payload.bpr_only_mae_sec) && double(payload.bpr_only_mae_sec) > 0.0 && double(payload.gbdt_mae_sec) > double(payload.bpr_only_mae_sec) * 1.15",
+        "context_query": "",
+        "output_message_type": "BusDelayAlert",
+        "transformation_expression": {
+          "$producer": "'ml-drift:' + string(payload.model_version)",
+          "alert_id": "'ml-drift-' + string(payload.model_version) + '-' + now()",
+          "line_id": "'ML_MODEL'",
+          "line_label": "'ML'",
+          "bus_id": "string(payload.model_version)",
+          "target_stop_id": "'HOLD_OUT'",
+          "predicted_delay_sec": "int(payload.gbdt_mae_sec)",
+          "bus_lane_coverage_pct": "0.0",
+          "affected_by_incident": "false",
+          "severity": "'WARNING'",
+          "requires_semantic_ai": "false",
+          "ml_confidence": "0.0",
+          "alert_category": "'ml_drift'",
+          "prediction_explanation": "'GBDT MAE (' + string(payload.gbdt_mae_sec) + 's) > 1.15x BPR MAE (' + string(payload.bpr_only_mae_sec) + 's) in pure_real phase'",
+          "summary": "'ML model drift warning: GBDT MAE ' + string(payload.gbdt_mae_sec) + 's exceeds BPR baseline ' + string(payload.bpr_only_mae_sec) + 's by >15%'",
+          "created_at": "now()"
+        }
       }
     ]
   }

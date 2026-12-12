@@ -7,8 +7,8 @@
   "fields": {
     "solution_id": "madrid-bus-twin-mas",
     "name": "MAS-MadridBusTwin — Madrid 3D Bus & Catastro Digital Twin",
-    "version": "1.2.0",
-    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v0.52.520: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin & BusVehicleTripStats daily/route dwell KPIs, 30-minute SQL cooldown delay alerting, [Phone-here]-locked WhatsApp bridge, and 6 native Bindu Console dashboards.",
+    "version": "1.3.0",
+    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v0.52.520: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin & BusVehicleTripStats daily/route dwell KPIs, 19-feature GBDT delay predictor with observed dwell-time fusion & MLModelMetrics hold-out observability, directional sensor snapping, 30-minute SQL cooldown delay alerting, [Phone-here]-locked WhatsApp bridge, and 7 native Bindu Console dashboards.",
     "status": "active",
     "artifacts": {
       "mesh_nodes": [
@@ -33,7 +33,8 @@
         "TrafficSensorSnapshot@1.0.0",
         "CorridorTrafficState@1.0.0",
         "BusDelayPrediction@1.0.0",
-        "BusDelayAlert@1.0.0"
+        "BusDelayAlert@1.0.0",
+        "MLModelMetrics@1.0.0"
       ],
       "cel_reactors": [
         "madridbus-vehicle-twin-materializer",
@@ -41,7 +42,8 @@
         "madridbus-delay-alert-detector",
         "madridbus-whatsapp-alert-bridge",
         "madridbus-traffic-delay-alert",
-        "madridbus-traffic-semantic-trigger"
+        "madridbus-traffic-semantic-trigger",
+        "madridbus-ml-drift-alert"
       ],
       "rest_reactors": [
         "madridbus-emt-login",
@@ -65,7 +67,8 @@
         "madridbus-stop-arrivals",
         "madridbus-batch-runs",
         "madridbus-whatsapp-audit",
-        "madridbus-vehicle-trip-stats"
+        "madridbus-vehicle-trip-stats",
+        "madridbus-traffic-ml-observability"
       ],
       "system_config_keys": []
     }

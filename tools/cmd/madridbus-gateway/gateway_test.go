@@ -549,4 +549,31 @@ func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
 	if len(st.Alerts) != 1 || st.Alerts[0].AlertLevel != "OPERATIONAL_DELAY" {
 		t.Fatalf("unexpected delay alerts: %+v", st.Alerts)
 	}
+
+	// 3. ML model metrics (read-only artifact fallback & public-readonly enabled)
+	gw.PublicReadOnly = true
+	modelJSON := `{"version":"gbdt-madrid-v1.3","feature_names":["f1"],"tree_count":35,"num_real_samples":120,"trained_at":"2026-12-12T12:00:00Z","last_metrics":{"model_version":"gbdt-madrid-v1.3","feature_count":19,"tree_count":35,"training_phase":"hybrid","real_observations_count":120,"validation_samples":24,"bpr_only_mae_sec":48.0,"bpr_only_rmse_sec":60.0,"gbdt_mae_sec":32.0,"gbdt_rmse_sec":41.0,"mae_improvement_pct":33.3,"dwell_feature_enabled":true,"trained_at_utc":"2026-12-12T12:00:00Z"}}`
+	if err := os.WriteFile(filepath.Join(trafficDir, "delay_ml_model.json"), []byte(modelJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/traffic/ml-metrics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/traffic/ml-metrics = %d", rec.Code)
+	}
+	var mlResp struct {
+		OK      bool                 `json:"ok"`
+		Metrics *MLModelMetricsState `json:"metrics"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &mlResp); err != nil {
+		t.Fatal(err)
+	}
+	if !mlResp.OK || mlResp.Metrics == nil || mlResp.Metrics.TrainingPhase != "hybrid" || mlResp.Metrics.GBDTMAESec != 32.0 {
+		t.Fatalf("unexpected ml-metrics response: %+v", mlResp)
+	}
+	recPost := httptest.NewRecorder()
+	h.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, "/api/v1/traffic/ml-metrics", nil))
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/v1/traffic/ml-metrics = %d, want 405", recPost.Code)
+	}
 }

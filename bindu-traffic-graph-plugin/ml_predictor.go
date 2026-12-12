@@ -16,32 +16,35 @@ const (
 	DefaultMLModelPath = "/home/dtorreci/solutions/MAS-MadridBusTwin/data/artifacts/traffic/delay_ml_model.json"
 	DefaultMLObsPath   = "/home/dtorreci/solutions/MAS-MadridBusTwin/data/artifacts/traffic/ml_observations.jsonl"
 	MaxMLObsBytes      = 32 * 1024 * 1024 // 32 MB cap before rotation
+	NumDelayFeatures   = 19
 )
 
-// DelayMLFeatures holds the fused Traffic + EMT Alert + Temporal feature vector.
+// DelayMLFeatures holds the fused Traffic + EMT Alert + Temporal + Dwell feature vector.
 // Order must match FeatureNames in delay_ml_model.json.
 type DelayMLFeatures struct {
-	BPRDelaySec         float64 `json:"bpr_delay_sec"`
-	RouteT0Sec          float64 `json:"route_t0_sec"`
-	MeanCarga           float64 `json:"mean_carga"`
-	P90Carga            float64 `json:"p90_carga"`
-	MaxCarga            float64 `json:"max_carga"`
-	RingCarga           float64 `json:"ring_carga"`
-	DeltaCarga15m       float64 `json:"delta_carga_15m"`
-	BusLaneCoverage     float64 `json:"bus_lane_coverage"`
-	InformoIncidentPct  float64 `json:"informo_incident_pct"`
-	HasEMTAlert         float64 `json:"has_emt_alert"`
-	EMTAlertImpact      float64 `json:"emt_alert_impact"`
-	EMTAlertActiveNow   float64 `json:"emt_alert_active_now"`
-	EMTAlertLinesNorm   float64 `json:"emt_alert_lines_norm"`
-	EMTAlertStopMatch   float64 `json:"emt_alert_stop_match"`
-	HourSin             float64 `json:"hour_sin"`
-	HourCos             float64 `json:"hour_cos"`
-	IsWeekend           float64 `json:"is_weekend"`
+	BPRDelaySec        float64 `json:"bpr_delay_sec"`
+	RouteT0Sec         float64 `json:"route_t0_sec"`
+	MeanCarga          float64 `json:"mean_carga"`
+	P90Carga           float64 `json:"p90_carga"`
+	MaxCarga           float64 `json:"max_carga"`
+	RingCarga          float64 `json:"ring_carga"`
+	DeltaCarga15m      float64 `json:"delta_carga_15m"`
+	BusLaneCoverage    float64 `json:"bus_lane_coverage"`
+	InformoIncidentPct float64 `json:"informo_incident_pct"`
+	HasEMTAlert        float64 `json:"has_emt_alert"`
+	EMTAlertImpact     float64 `json:"emt_alert_impact"`
+	EMTAlertActiveNow  float64 `json:"emt_alert_active_now"`
+	EMTAlertLinesNorm  float64 `json:"emt_alert_lines_norm"`
+	EMTAlertStopMatch  float64 `json:"emt_alert_stop_match"`
+	HourSin            float64 `json:"hour_sin"`
+	HourCos            float64 `json:"hour_cos"`
+	IsWeekend          float64 `json:"is_weekend"`
+	RouteAvgDwellSec   float64 `json:"route_avg_dwell_sec"`
+	DailyAvgDwellSec   float64 `json:"daily_avg_dwell_sec"`
 }
 
-func (f DelayMLFeatures) Vector() [17]float64 {
-	return [17]float64{
+func (f DelayMLFeatures) Vector() [NumDelayFeatures]float64 {
+	return [NumDelayFeatures]float64{
 		f.BPRDelaySec,
 		f.RouteT0Sec,
 		f.MeanCarga,
@@ -59,6 +62,8 @@ func (f DelayMLFeatures) Vector() [17]float64 {
 		f.HourSin,
 		f.HourCos,
 		f.IsWeekend,
+		f.RouteAvgDwellSec,
+		f.DailyAvgDwellSec,
 	}
 }
 
@@ -75,16 +80,17 @@ type GBDTTree struct {
 }
 
 type DelayMLModel struct {
-	ModelVersion   string     `json:"model_version"`
-	TrainedAt      string     `json:"trained_at"`
-	NumSamples     int        `json:"num_samples"`
-	NumRealSamples int        `json:"num_real_samples"`
-	ValMAESec      float64    `json:"val_mae_sec,omitempty"`
-	FeatureNames   []string   `json:"feature_names"`
-	BaseScore      float64    `json:"base_score"`
-	LearningRate   float64    `json:"learning_rate"`
-	ResidualStdSec float64    `json:"residual_std_sec"`
-	Trees          []GBDTTree `json:"trees"`
+	ModelVersion   string                `json:"model_version"`
+	TrainedAt      string                `json:"trained_at"`
+	NumSamples     int                   `json:"num_samples"`
+	NumRealSamples int                   `json:"num_real_samples"`
+	ValMAESec      float64               `json:"val_mae_sec,omitempty"`
+	FeatureNames   []string              `json:"feature_names"`
+	BaseScore      float64               `json:"base_score"`
+	LearningRate   float64               `json:"learning_rate"`
+	ResidualStdSec float64               `json:"residual_std_sec"`
+	LastMetrics    *MLModelMetricsReport `json:"last_metrics,omitempty"`
+	Trees          []GBDTTree            `json:"trees"`
 }
 
 type MLPredictionOutput struct {
@@ -108,6 +114,9 @@ func LoadDelayMLModel(path string) (*DelayMLModel, error) {
 	if len(m.Trees) == 0 {
 		return nil, fmt.Errorf("delay_ml_model has 0 trees")
 	}
+	if len(m.FeatureNames) != len(DelayMLFeatureNames) {
+		return nil, fmt.Errorf("delay_ml_model schema mismatch: got %d features, expected %d", len(m.FeatureNames), len(DelayMLFeatureNames))
+	}
 	if m.LearningRate <= 0 {
 		m.LearningRate = 0.1
 	}
@@ -117,7 +126,7 @@ func LoadDelayMLModel(path string) (*DelayMLModel, error) {
 	return &m, nil
 }
 
-func (m *DelayMLModel) evalTree(t GBDTTree, vec [17]float64) float64 {
+func (m *DelayMLModel) evalTree(t GBDTTree, vec [NumDelayFeatures]float64) float64 {
 	if len(t.Nodes) == 0 {
 		return 0
 	}
@@ -238,6 +247,9 @@ func BuildPredictionExplanation(f DelayMLFeatures, am AlertMatchResult) string {
 	}
 	if f.BusLaneCoverage < 0.35 && f.MeanCarga >= 50 {
 		parts = append(parts, fmt.Sprintf("Sin carril bus (%.0f%%)", f.BusLaneCoverage*100))
+	}
+	if f.RouteAvgDwellSec >= 45.0 {
+		parts = append(parts, fmt.Sprintf("Dwell alto (%.0fs)", f.RouteAvgDwellSec))
 	}
 	if len(parts) == 0 {
 		parts = append(parts, fmt.Sprintf("Tráfico base %.0f%%", f.MeanCarga))

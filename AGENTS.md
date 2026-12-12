@@ -6,14 +6,14 @@
 
 ## 1. What This Project Is
 
-**MAS-MadridBusTwin** (`solution_id: madrid-bus-twin-mas`, `v1.2.0`) is a declarative, event-driven **3D Urban Digital Twin & Predictive Transit Multi-Agent System** for Madrid, built on **Bindu Sovereign AI Fabric (`v0.52.520`)**.
+**MAS-MadridBusTwin** (`solution_id: madrid-bus-twin-mas`, `v1.3.0`) is a declarative, event-driven **3D Urban Digital Twin & Predictive Transit Multi-Agent System** for Madrid, built on **Bindu Sovereign AI Fabric (`v0.52.520`)**.
 
 In short, it fuses:
 1. **100% of Madrid's 3D Catastro (`28900-MADRID`)** — `811,691` buildings partitioned into `481` spatial tiles.
 2. **100% of EMT Madrid's bus network** — `238` lines (including *Búho* `N*` and `C1`/`C2`), `4,939` stops, `474` shapes, `35,374` trips.
 3. **Live Transit Telemetry & Alerts** — 20s polling combining keyless GTFS-RT `servicealerts/proto` and MobilityLabs OpenAPI v2/v3 arrivals, driving a stop-dwell state machine (`MOVING` → `DWELLING_AT_STOP` → `DEPARTING`) and daily/route KPIs (`BusVehicleTripStats`).
 4. **OSM Directed Road Graph & BPR Traffic Engine** — 5m polling of Madrid Informo loop detectors (`pm.xml`) + road incidents (`incidencias-viapublica.xml`), propagated over a sparse `700 m` Network-IDW matrix `W` with bus-lane-aware Bureau of Public Roads (BPR) physics (`BusLaneGamma = 0.35` vs. `SharedLaneGamma = 1.0`).
-5. **Pure-Go GBDT ML Delay Predictor & EMT Alert Fusion** — A 17-feature, 35-tree Gradient Boosted Decision Tree (`max_depth=4`, `lr=0.08`) with Spanish NLP alert classification (`manifestacion`, `acto_religioso`, `corte_obras`, etc.) and background auto-retraining from live `BusStopArrival` observations.
+5. **Pure-Go GBDT ML Delay Predictor & EMT Alert Fusion** — A 19-feature, 35-tree Gradient Boosted Decision Tree (`max_depth=4`, `lr=0.08`) incorporating observed route/daily stop dwell times (`vehicle_daily_stats.json`), Spanish NLP alert classification (`manifestacion`, `acto_religioso`, `corte_obras`, etc.), hold-out BPR-vs-GBDT evaluation (`MLModelMetrics`), and background auto-retraining from live `BusStopArrival` observations.
 6. **Hardened BFF Gateway & 3D WebGL Viewer** — `madridbus-gateway` (`127.0.0.1:8789`) serving self-hosted MapLibre GL JS `4.7.1` + deck.gl `9.0.35` with `--public-readonly` support.
 
 ---
@@ -43,11 +43,11 @@ Agents working in this repository **MUST** respect these rules:
 
 | Path | What Lives Here |
 | :--- | :--- |
-| `solution.json` | Level 3 `MASSolutionSet` manifest (`madrid-bus-twin-mas@1.2.0`). |
-| `poc_message_types.json` | All 19 Bindu message schemas & retention policies. |
-| `poc_cel_reactor_config.json` | 6 Google CEL reactors (twin materializers, 30m SQL cooldown delay alert, WhatsApp bridge, ML/traffic alert triggers). |
+| `solution.json` | Level 3 `MASSolutionSet` manifest (`madrid-bus-twin-mas@1.3.0`). |
+| `poc_message_types.json` | All 20 Bindu message schemas & retention policies (including `MLModelMetrics`). |
+| `poc_cel_reactor_config.json` | 7 Google CEL reactors (twin materializers, 30m SQL cooldown delay alert, WhatsApp bridge, ML/traffic alert triggers, ML drift guard). |
 | `poc_rest_reactor_config.json` | 2 REST reactors (`madridbus-emt-login`, `madridbus-emt-stop-arrives`). |
-| `poc_dashboards.json` | 6 native Bindu Console dashboards. |
+| `poc_dashboards.json` | 7 native Bindu Console dashboards. |
 | `deploy_mas_solution.sh` | Preflight `--dry-run` sandbox + non-destructive `* merge --yes` deployer. |
 | `bindu-madridbus-plugin/` | BPR plugin #1: `catastro.go`, `gtfs.go`, `emt_live.go`, `trip_tracker.go`, `main.go`. |
 | `bindu-traffic-graph-plugin/` | BPR plugin #2: `graph_engine.go`, `ml_predictor.go`, `ml_trainer.go`, `alert_fusion.go`, `main.go`. |

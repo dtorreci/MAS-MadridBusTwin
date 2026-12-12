@@ -38,6 +38,7 @@ type TrafficGraphPlugin struct {
 
 	mlModelPath       string
 	obsLogger         *MLObservationLogger
+	dwellCache        *DwellStatsCache
 	retrainMinObs     int
 	retrainGrowthStep int
 	retrainCooldown   time.Duration
@@ -82,6 +83,10 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 	if mlObsPath == "" {
 		mlObsPath = DefaultMLObsPath
 	}
+	vehicleStatsPath := strings.TrimSpace(os.Getenv("MADRIDTRAFFIC_VEHICLE_STATS_PATH"))
+	if vehicleStatsPath == "" {
+		vehicleStatsPath = DefaultVehicleStatsPath
+	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &TrafficGraphPlugin{
 		graphPath:         graphPath,
@@ -89,6 +94,7 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 		incidentsURL:      incURL,
 		mlModelPath:       mlModelPath,
 		obsLogger:         NewMLObservationLogger(mlObsPath),
+		dwellCache:        NewDwellStatsCache(vehicleStatsPath),
 		retrainMinObs:     MinRealObsForAutoTrain,
 		retrainGrowthStep: RetrainObsGrowthStep,
 		retrainCooldown:   RetrainMinCooldown,
@@ -113,6 +119,7 @@ func (p *TrafficGraphPlugin) Handshake() sdk.HandshakeInfo {
 			"TrafficSensorSnapshot",
 			"CorridorTrafficState",
 			"BusDelayPrediction",
+			"MLModelMetrics",
 		},
 		Capabilities: []string{
 			"timer:cron",
@@ -220,60 +227,72 @@ func (p *TrafficGraphPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.M
 	return nil, nil
 }
 
-func (p *TrafficGraphPlugin) ensureMLModelLoaded(ctx *sdk.Context) *DelayMLModel {
+func (p *TrafficGraphPlugin) ensureMLModelLoaded(ctx *sdk.Context) (*DelayMLModel, *MLModelMetricsReport) {
 	if strings.TrimSpace(p.mlModelPath) == "" {
-		return nil
+		return nil, nil
 	}
+	trainAndStore := func(reason string) (*DelayMLModel, *MLModelMetricsReport) {
+		obsPath := ""
+		if p.obsLogger != nil {
+			obsPath = p.obsLogger.Path()
+		}
+		trained, trainErr := TrainAndSaveDelayMLModel(obsPath, p.mlModelPath, time.Now().UTC())
+		if trainErr != nil {
+			if ctx != nil && ctx.Logger() != nil {
+				ctx.Logger().Printf("[bindu-traffic-graph-plugin] ML model %s error: %v", reason, trainErr)
+			}
+			return nil, nil
+		}
+		p.mu.Lock()
+		p.mlModel = trained
+		p.lastRetrainAt = time.Now().UTC()
+		if stNew, statErr := os.Stat(filepath.Clean(p.mlModelPath)); statErr == nil {
+			p.mlModelModTime = stNew.ModTime()
+		}
+		p.mu.Unlock()
+		if ctx != nil && ctx.Logger() != nil {
+			ctx.Logger().Printf("[bindu-traffic-graph-plugin] %s pure-Go ML model %s (%d features, %d trees, val_mae=%.1fs)",
+				reason, trained.ModelVersion, len(trained.FeatureNames), len(trained.Trees), trained.ValMAESec)
+		}
+		return trained, trained.LastMetrics
+	}
+
 	st, err := os.Stat(filepath.Clean(p.mlModelPath))
 	if err != nil {
 		p.mu.RLock()
 		m := p.mlModel
 		p.mu.RUnlock()
 		if m == nil && os.IsNotExist(err) {
-			obsPath := ""
-			if p.obsLogger != nil {
-				obsPath = p.obsLogger.Path()
-			}
-			if trained, trainErr := TrainAndSaveDelayMLModel(obsPath, p.mlModelPath, time.Now().UTC()); trainErr == nil {
-				p.mu.Lock()
-				p.mlModel = trained
-				p.lastRetrainAt = time.Now().UTC()
-				if stNew, statErr := os.Stat(filepath.Clean(p.mlModelPath)); statErr == nil {
-					p.mlModelModTime = stNew.ModTime()
-				}
-				p.mu.Unlock()
-				if ctx != nil && ctx.Logger() != nil {
-					ctx.Logger().Printf("[bindu-traffic-graph-plugin] bootstrapped pure-Go ML model %s (%d trees, val_mae=%.1fs)",
-						trained.ModelVersion, len(trained.Trees), trained.ValMAESec)
-				}
-				return trained
-			}
+			return trainAndStore("bootstrapped")
 		}
-		return m
+		return m, nil
 	}
 	p.mu.RLock()
 	cached := p.mlModel
 	modTime := p.mlModelModTime
 	p.mu.RUnlock()
 	if cached != nil && !st.ModTime().After(modTime) {
-		return cached
+		return cached, nil
 	}
 	loaded, err := LoadDelayMLModel(p.mlModelPath)
 	if err != nil {
 		if ctx != nil && ctx.Logger() != nil {
-			ctx.Logger().Printf("[bindu-traffic-graph-plugin] ML model load warning (%s): %v", p.mlModelPath, err)
+			ctx.Logger().Printf("[bindu-traffic-graph-plugin] ML model schema/load warning (%s): %v — regenerating atomically", p.mlModelPath, err)
 		}
-		return cached
+		if trained, metrics := trainAndStore("migrated"); trained != nil {
+			return trained, metrics
+		}
+		return cached, nil
 	}
 	p.mu.Lock()
 	p.mlModel = loaded
 	p.mlModelModTime = st.ModTime()
 	p.mu.Unlock()
 	if ctx != nil && ctx.Logger() != nil {
-		ctx.Logger().Printf("[bindu-traffic-graph-plugin] loaded ML delay model %s (%d trees, %d samples)",
-			loaded.ModelVersion, len(loaded.Trees), loaded.NumSamples)
+		ctx.Logger().Printf("[bindu-traffic-graph-plugin] loaded ML delay model %s (%d features, %d trees, %d samples)",
+			loaded.ModelVersion, len(loaded.FeatureNames), len(loaded.Trees), loaded.NumSamples)
 	}
-	return loaded
+	return loaded, nil
 }
 
 func (p *TrafficGraphPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.Message, error) {
@@ -413,6 +432,11 @@ func (p *TrafficGraphPlugin) maybeAutoRetrain(ctx *sdk.Context, now time.Time) {
 			ctx.Logger().Printf("[bindu-traffic-graph-plugin] auto-retrained pure-Go ML model %s (real_obs=%d, total_samples=%d, val_mae=%.1fs)",
 				trained.ModelVersion, trained.NumRealSamples, trained.NumSamples, trained.ValMAESec)
 		}
+		if ctx != nil && trained.LastMetrics != nil {
+			if emitErr := ctx.Emit("MLModelMetrics", buildMLModelMetricsPayload(trained.LastMetrics, time.Now().UTC())); emitErr != nil && ctx.Logger() != nil {
+				ctx.Logger().Printf("[bindu-traffic-graph-plugin] emit MLModelMetrics error: %v", emitErr)
+			}
+		}
 	}()
 }
 
@@ -455,8 +479,9 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 		}
 	}
 
-	mlModel := p.ensureMLModelLoaded(sdkCtx)
+	mlModel, freshMetrics := p.ensureMLModelLoaded(sdkCtx)
 	now := time.Now().UTC()
+	p.dwellCache.MaybeReload(now)
 	p.maybeAutoRetrain(sdkCtx, now)
 	p.mu.Lock()
 	var activeAlerts []ParsedTransitAlert
@@ -467,7 +492,11 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 		}
 		activeAlerts = append(activeAlerts, al)
 	}
-	res := eng.EvaluateCycleWithAlertsAndML(readings, incidents, activeAlerts, mlModel, p.prevCarga, p.prevIncident, now)
+	var dwellLookup DwellLookupFunc
+	if p.dwellCache != nil {
+		dwellLookup = p.dwellCache.Lookup
+	}
+	res := eng.EvaluateCycleWithAlertsMLAndDwell(readings, incidents, activeAlerts, mlModel, dwellLookup, p.prevCarga, p.prevIncident, now)
 	for _, pr := range res.Predictions {
 		key := strings.ToUpper(strings.TrimLeft(pr.LineID, "0"))
 		if cur, exists := p.latestPredByLine[key]; !exists || pr.PredictedDelaySec > cur.PredictedDelaySec {
@@ -558,7 +587,35 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 		})
 	}
 
+	if freshMetrics != nil {
+		out = append(out, sdk.Message{
+			Type:    "MLModelMetrics",
+			Payload: buildMLModelMetricsPayload(freshMetrics, now),
+		})
+	}
+
 	return out, nil
+}
+
+func buildMLModelMetricsPayload(m *MLModelMetricsReport, now time.Time) map[string]any {
+	return map[string]any{
+		"$group":                  "madrid-traffic",
+		"$when":                   now.UTC().Format(time.RFC3339),
+		"$where":                  map[string]any{"locagram": "/es/madrid"},
+		"model_version":           m.ModelVersion,
+		"feature_count":           m.FeatureCount,
+		"tree_count":              m.TreeCount,
+		"training_phase":          m.TrainingPhase,
+		"real_observations_count": m.RealObservationsCount,
+		"validation_samples":      m.ValidationSamples,
+		"bpr_only_mae_sec":        m.BPROnlyMAESec,
+		"bpr_only_rmse_sec":       m.BPROnlyRMSESec,
+		"gbdt_mae_sec":            m.GBDTMAESec,
+		"gbdt_rmse_sec":           m.GBDTRMSESec,
+		"mae_improvement_pct":     m.MAEImprovementPct,
+		"dwell_feature_enabled":   m.DwellFeatureEnabled,
+		"trained_at_utc":          m.TrainedAtUTC,
+	}
 }
 
 func locagramLineSegment(label, id string) string {

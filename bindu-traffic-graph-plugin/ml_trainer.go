@@ -31,6 +31,25 @@ var DelayMLFeatureNames = []string{
 	"hour_sin",
 	"hour_cos",
 	"is_weekend",
+	"route_avg_dwell_sec",
+	"daily_avg_dwell_sec",
+}
+
+// MLModelMetricsReport captures hold-out validation metrics comparing BPR-only vs. GBDT.
+type MLModelMetricsReport struct {
+	ModelVersion          string  `json:"model_version"`
+	FeatureCount          int     `json:"feature_count"`
+	TreeCount             int     `json:"tree_count"`
+	TrainingPhase         string  `json:"training_phase"`
+	RealObservationsCount int     `json:"real_observations_count"`
+	ValidationSamples     int     `json:"validation_samples"`
+	BPROnlyMAESec         float64 `json:"bpr_only_mae_sec"`
+	BPROnlyRMSESec        float64 `json:"bpr_only_rmse_sec"`
+	GBDTMAESec            float64 `json:"gbdt_mae_sec"`
+	GBDTRMSESec           float64 `json:"gbdt_rmse_sec"`
+	MAEImprovementPct     float64 `json:"mae_improvement_pct"`
+	DwellFeatureEnabled   bool    `json:"dwell_feature_enabled"`
+	TrainedAtUTC          string  `json:"trained_at_utc"`
 }
 
 const (
@@ -44,7 +63,7 @@ const (
 )
 
 type mlSample struct {
-	X [17]float64
+	X [NumDelayFeatures]float64
 	Y float64
 }
 
@@ -58,24 +77,61 @@ func TrainAndSaveDelayMLModel(obsPath, modelPath string, now time.Time) (*DelayM
 	}
 	numReal := len(realSamples)
 
-	var allSamples []mlSample
-	mode := "real"
-	if numReal < MinRealObsForPureReal {
-		mode = "bootstrap-prior-v1"
-		allSamples = generateBootstrapSamples(BootstrapSampleCount, 42)
-		// Upweight real observations slightly so early real data already steers the trees
-		for _, s := range realSamples {
-			allSamples = append(allSamples, s, s)
+	trainingPhase := "prior_only"
+	if numReal >= MinRealObsForPureReal {
+		trainingPhase = "pure_real"
+	} else if numReal > 0 {
+		trainingPhase = "hybrid"
+	}
+
+	var trainSamples []mlSample
+	var valSamples []mlSample
+	mode := "bootstrap-prior-v1"
+
+	if numReal >= MinRealObsForAutoTrain {
+		// Temporal hold-out: reserve the most recent 20% of real observations for validation (no leakage).
+		valStart := int(float64(numReal) * 0.80)
+		if numReal-valStart < 10 {
+			valStart = numReal - 10
+		}
+		realTrain := realSamples[:valStart]
+		valSamples = realSamples[valStart:]
+
+		if numReal < MinRealObsForPureReal {
+			mode = "bootstrap-prior-v1"
+			trainSamples = generateBootstrapSamples(BootstrapSampleCount, 42)
+			for _, s := range realTrain {
+				trainSamples = append(trainSamples, s, s)
+			}
+		} else {
+			mode = fmt.Sprintf("real-obs-%d", numReal)
+			trainSamples = realTrain
+			if len(trainSamples) > 12000 {
+				trainSamples = trainSamples[len(trainSamples)-12000:]
+			}
 		}
 	} else {
-		mode = fmt.Sprintf("real-obs-%d", numReal)
-		allSamples = realSamples
-		if len(allSamples) > 12000 {
-			allSamples = allSamples[len(allSamples)-12000:]
+		if numReal > 0 {
+			mode = "bootstrap-prior-v1"
+		}
+		all := generateBootstrapSamples(BootstrapSampleCount, 42)
+		for _, s := range realSamples {
+			all = append(all, s, s)
+		}
+		rng := rand.New(rand.NewSource(42))
+		perm := rng.Perm(len(all))
+		split := int(float64(len(all)) * 0.80)
+		trainSamples = make([]mlSample, split)
+		for i := 0; i < split; i++ {
+			trainSamples[i] = all[perm[i]]
+		}
+		valSamples = make([]mlSample, len(all)-split)
+		for i := split; i < len(all); i++ {
+			valSamples[i-split] = all[perm[i]]
 		}
 	}
 
-	model, err := trainGBDTModel(allSamples, numReal, mode, now)
+	model, err := trainGBDTModel(trainSamples, valSamples, numReal, trainingPhase, mode, now)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +174,12 @@ func loadRealObservationSamples(obsPath string) ([]mlSample, error) {
 		}
 		if res > 1800 {
 			res = 1800
+		}
+		if rec.Features.RouteAvgDwellSec <= 0 || math.IsNaN(rec.Features.RouteAvgDwellSec) {
+			rec.Features.RouteAvgDwellSec = DefaultDwellSec
+		}
+		if rec.Features.DailyAvgDwellSec <= 0 || math.IsNaN(rec.Features.DailyAvgDwellSec) {
+			rec.Features.DailyAvgDwellSec = DefaultDwellSec
 		}
 		out = append(out, mlSample{
 			X: rec.Features.Vector(),
@@ -180,6 +242,17 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 			peakFactor *= 0.85
 		}
 
+		// Observed stop dwell times (higher during peak hours, slightly lower on weekends)
+		routeAvgDwell := 18.0 + rng.Float64()*20.0 + 22.0*math.Max(0, peakFactor-1.0)*4.0
+		if isWeekend > 0 {
+			routeAvgDwell *= 0.85
+		}
+		if rng.Float64() < 0.15 {
+			routeAvgDwell += 25.0 + rng.Float64()*40.0
+		}
+		routeAvgDwell = math.Round(math.Max(8.0, math.Min(180.0, routeAvgDwell))*10) / 10
+		dailyAvgDwell := math.Round(math.Max(8.0, math.Min(180.0, routeAvgDwell*(0.85+0.25*rng.Float64())+rng.NormFloat64()*4.0))*10) / 10
+
 		residual := 0.0
 		if hasAlert > 0 {
 			activeMult := 0.25
@@ -202,6 +275,9 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 		}
 		if ringCarga > 0.72 {
 			residual += 180.0 * (ringCarga - 0.72)
+		}
+		if routeAvgDwell > 25.0 {
+			residual += (routeAvgDwell - 25.0) * 1.8
 		}
 		residual *= peakFactor
 		residual += rng.NormFloat64() * 38.0
@@ -230,31 +306,19 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 			HourSin:            hourSin,
 			HourCos:            hourCos,
 			IsWeekend:          isWeekend,
+			RouteAvgDwellSec:   routeAvgDwell,
+			DailyAvgDwellSec:   dailyAvgDwell,
 		}
 		out = append(out, mlSample{X: feat.Vector(), Y: residual})
 	}
 	return out
 }
 
-func trainGBDTModel(samples []mlSample, numReal int, mode string, now time.Time) (*DelayMLModel, error) {
-	if len(samples) < 20 {
-		return nil, fmt.Errorf("need at least 20 samples to train, got %d", len(samples))
+func trainGBDTModel(train, val []mlSample, numReal int, trainingPhase, mode string, now time.Time) (*DelayMLModel, error) {
+	if len(train) < 20 || len(val) < 1 {
+		return nil, fmt.Errorf("need at least 20 train and 1 val samples, got train=%d val=%d", len(train), len(val))
 	}
 	rng := rand.New(rand.NewSource(42))
-	perm := rng.Perm(len(samples))
-	split := int(float64(len(samples)) * 0.8)
-	if split < 10 {
-		split = len(samples) - 1
-	}
-
-	train := make([]mlSample, split)
-	for i := 0; i < split; i++ {
-		train[i] = samples[perm[i]]
-	}
-	val := make([]mlSample, len(samples)-split)
-	for i := split; i < len(samples); i++ {
-		val[i-split] = samples[perm[i]]
-	}
 
 	var sumY float64
 	for _, s := range train {
@@ -275,7 +339,7 @@ func trainGBDTModel(samples []mlSample, numReal int, mode string, now time.Time)
 
 	for est := 0; est < DefaultTrainEstimators; est++ {
 		subPerm := rng.Perm(len(train))[:subN]
-		subX := make([][17]float64, subN)
+		subX := make([][NumDelayFeatures]float64, subN)
 		subR := make([]float64, subN)
 		for i, idx := range subPerm {
 			subX[i] = train[idx].X
@@ -291,10 +355,11 @@ func trainGBDTModel(samples []mlSample, numReal int, mode string, now time.Time)
 		}
 	}
 
+	trainedAtStr := now.UTC().Format(time.RFC3339)
 	model := &DelayMLModel{
 		ModelVersion:   fmt.Sprintf("gbdt-madrid-v1-%s", mode),
-		TrainedAt:      now.UTC().Format(time.RFC3339),
-		NumSamples:     len(samples),
+		TrainedAt:      trainedAtStr,
+		NumSamples:     len(train) + len(val),
 		NumRealSamples: numReal,
 		FeatureNames:   append([]string(nil), DelayMLFeatureNames...),
 		BaseScore:      round2(baseScore),
@@ -302,28 +367,57 @@ func trainGBDTModel(samples []mlSample, numReal int, mode string, now time.Time)
 		Trees:          trees,
 	}
 
-	// Compute validation MAE & residual std
-	var sumAbsErr, sumSqErr float64
+	// Evaluate BPR-only vs GBDT on the exact same validation set.
+	// Note: s.Y = observed_delay - bpr_delay, so BPR-only error is s.Y (residual=0).
+	var bprAbsSum, bprSqSum float64
+	var gbdtAbsSum, gbdtSqSum float64
 	for _, s := range val {
+		bprAbsSum += math.Abs(s.Y)
+		bprSqSum += s.Y * s.Y
+
 		p := model.BaseScore
 		for _, t := range model.Trees {
 			p += model.LearningRate * model.evalTree(t, s.X)
 		}
 		err := s.Y - p
-		sumAbsErr += math.Abs(err)
-		sumSqErr += err * err
+		gbdtAbsSum += math.Abs(err)
+		gbdtSqSum += err * err
 	}
-	valMAE := sumAbsErr / float64(len(val))
-	resStd := math.Sqrt(sumSqErr / float64(len(val)))
+	nVal := float64(len(val))
+	bprMAE := bprAbsSum / nVal
+	bprRMSE := math.Sqrt(bprSqSum / nVal)
+	gbdtMAE := gbdtAbsSum / nVal
+	gbdtRMSE := math.Sqrt(gbdtSqSum / nVal)
+	resStd := gbdtRMSE
 	if resStd < 45.0 {
 		resStd = 45.0
 	}
-	model.ValMAESec = round2(valMAE)
+	var maeImpPct float64
+	if bprMAE > 1e-6 {
+		maeImpPct = ((bprMAE - gbdtMAE) / bprMAE) * 100.0
+	}
+
+	model.ValMAESec = round2(gbdtMAE)
 	model.ResidualStdSec = round2(resStd)
+	model.LastMetrics = &MLModelMetricsReport{
+		ModelVersion:          model.ModelVersion,
+		FeatureCount:          len(DelayMLFeatureNames),
+		TreeCount:             len(model.Trees),
+		TrainingPhase:         trainingPhase,
+		RealObservationsCount: numReal,
+		ValidationSamples:     len(val),
+		BPROnlyMAESec:         round2(bprMAE),
+		BPROnlyRMSESec:        round2(bprRMSE),
+		GBDTMAESec:            round2(gbdtMAE),
+		GBDTRMSESec:           round2(gbdtRMSE),
+		MAEImprovementPct:     round2(maeImpPct),
+		DwellFeatureEnabled:   true,
+		TrainedAtUTC:          trainedAtStr,
+	}
 	return model, nil
 }
 
-func buildRegressionTree(x [][17]float64, y []float64, maxDepth, minLeaf int) GBDTTree {
+func buildRegressionTree(x [][NumDelayFeatures]float64, y []float64, maxDepth, minLeaf int) GBDTTree {
 	nodes := make([]GBDTNode, 0, 31)
 	indices := make([]int, len(y))
 	for i := range indices {
@@ -365,7 +459,7 @@ func buildRegressionTree(x [][17]float64, y []float64, maxDepth, minLeaf int) GB
 			y float64
 		}
 		pairs := make([]pair, len(idxs))
-		for f := 0; f < 17; f++ {
+		for f := 0; f < NumDelayFeatures; f++ {
 			for k, idx := range idxs {
 				pairs[k] = pair{v: x[idx][f], y: y[idx]}
 			}

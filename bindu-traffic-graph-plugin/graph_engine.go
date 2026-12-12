@@ -471,6 +471,9 @@ func (e *TrafficEngine) EvaluateCycle(
 	return e.EvaluateCycleWithAlertsAndML(readings, incidents, nil, nil, prevCarga, prevIncident, now)
 }
 
+// DwellLookupFunc returns (routeAvgDwellSec, dailyAvgDwellSec, hasObs) for a bus line.
+type DwellLookupFunc func(lineID, lineLabel string) (float64, float64, bool)
+
 // EvaluateCycleWithAlertsAndML executes c_hat = W * c, incident floor injection,
 // BPR impedance, EMT alert fusion, and ML residual delay prediction.
 func (e *TrafficEngine) EvaluateCycleWithAlertsAndML(
@@ -478,6 +481,20 @@ func (e *TrafficEngine) EvaluateCycleWithAlertsAndML(
 	incidents []IncidentPoint,
 	activeAlerts []ParsedTransitAlert,
 	mlModel *DelayMLModel,
+	prevCarga map[string]float64,
+	prevIncident map[string]bool,
+	now time.Time,
+) CycleResult {
+	return e.EvaluateCycleWithAlertsMLAndDwell(readings, incidents, activeAlerts, mlModel, nil, prevCarga, prevIncident, now)
+}
+
+// EvaluateCycleWithAlertsMLAndDwell executes the full traffic + alert + dwell + ML cycle.
+func (e *TrafficEngine) EvaluateCycleWithAlertsMLAndDwell(
+	readings []SensorReading,
+	incidents []IncidentPoint,
+	activeAlerts []ParsedTransitAlert,
+	mlModel *DelayMLModel,
+	dwellLookup DwellLookupFunc,
 	prevCarga map[string]float64,
 	prevIncident map[string]bool,
 	now time.Time,
@@ -692,6 +709,12 @@ func (e *TrafficEngine) EvaluateCycleWithAlertsAndML(
 			activeAlertF = 1.0
 		}
 		linesNorm := math.Min(1.0, float64(alertMatch.AffectedLinesCount)/30.0)
+		routeDwell, dailyDwell := DefaultDwellSec, DefaultDwellSec
+		if dwellLookup != nil {
+			rd, dd, _ := dwellLookup(r.LineID, r.LineLabel)
+			routeDwell = sanitizeDwellSec(rd)
+			dailyDwell = sanitizeDwellSec(dd)
+		}
 
 		feats := DelayMLFeatures{
 			BPRDelaySec:        float64(bprDelaySec),
@@ -711,6 +734,8 @@ func (e *TrafficEngine) EvaluateCycleWithAlertsAndML(
 			HourSin:            round2(hourSin),
 			HourCos:            round2(hourCos),
 			IsWeekend:          isWeekend,
+			RouteAvgDwellSec:   routeDwell,
+			DailyAvgDwellSec:   dailyDwell,
 		}
 		mlOut := PredictDelay(mlModel, feats, alertMatch)
 

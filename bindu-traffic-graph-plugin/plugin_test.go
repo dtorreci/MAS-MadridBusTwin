@@ -155,6 +155,7 @@ func TestOnEventTrafficPollTrigger(t *testing.T) {
 
 	p := NewTrafficGraphPlugin()
 	p.graphPath = graphFile
+	p.mlModelPath = filepath.Join(filepath.Dir(graphFile), "delay_ml_model.json")
 	p.pmURL = srv.URL
 	p.incidentsURL = ""
 
@@ -162,11 +163,11 @@ func TestOnEventTrafficPollTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OnEvent: %v", err)
 	}
-	if len(msgs) != 3 {
-		t.Fatalf("expected 3 messages (Snapshot, CorridorTrafficState, BusDelayPrediction), got %d", len(msgs))
+	if len(msgs) != 4 {
+		t.Fatalf("expected 4 messages (Snapshot, CorridorTrafficState, BusDelayPrediction, MLModelMetrics), got %d", len(msgs))
 	}
-	if msgs[0].Type != "TrafficSensorSnapshot" || msgs[1].Type != "CorridorTrafficState" || msgs[2].Type != "BusDelayPrediction" {
-		t.Fatalf("unexpected message types: %s, %s, %s", msgs[0].Type, msgs[1].Type, msgs[2].Type)
+	if msgs[0].Type != "TrafficSensorSnapshot" || msgs[1].Type != "CorridorTrafficState" || msgs[2].Type != "BusDelayPrediction" || msgs[3].Type != "MLModelMetrics" {
+		t.Fatalf("unexpected message types: %s, %s, %s, %s", msgs[0].Type, msgs[1].Type, msgs[2].Type, msgs[3].Type)
 	}
 	_ = p.Shutdown(nil)
 	_ = context.Background()
@@ -217,7 +218,7 @@ func TestTransitAlertFusionAndMLPrediction(t *testing.T) {
 	p.graphPath = graphFile
 	p.pmURL = srv.URL
 	p.incidentsURL = ""
-	p.mlModelPath = filepath.Join("..", "data", "artifacts", "traffic", "delay_ml_model.json")
+	p.mlModelPath = filepath.Join(tmpDir, "delay_ml_model.json")
 	p.obsLogger = NewMLObservationLogger(obsFile)
 
 	// Baseline without EMT alert
@@ -225,8 +226,34 @@ func TestTransitAlertFusionAndMLPrediction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("baseline OnEvent: %v", err)
 	}
-	basePred := msgsBase[len(msgsBase)-1].Payload
+	var basePred map[string]any
+	for _, m := range msgsBase {
+		if m.Type == "BusDelayPrediction" {
+			basePred = m.Payload
+			break
+		}
+	}
+	if basePred == nil {
+		t.Fatalf("expected BusDelayPrediction in baseline OnEvent")
+	}
 	baseDelay := basePred["predicted_delay_sec"].(int)
+
+	// Verify TrafficPollTrigger emitted MLModelMetrics on initial bootstrap
+	var foundMetrics bool
+	for _, m := range msgsBase {
+		if m.Type == "MLModelMetrics" {
+			foundMetrics = true
+			if fc, _ := m.Payload["feature_count"].(int); fc != NumDelayFeatures {
+				t.Fatalf("expected MLModelMetrics feature_count=%d, got %v", NumDelayFeatures, m.Payload["feature_count"])
+			}
+			if en, _ := m.Payload["dwell_feature_enabled"].(bool); !en {
+				t.Fatalf("expected dwell_feature_enabled=true")
+			}
+		}
+	}
+	if !foundMetrics {
+		t.Fatalf("expected MLModelMetrics message on initial bootstrap")
+	}
 
 	// Inject active Manifestacion TransitAlertEvent affecting Gran Via & Line 27
 	_, err = p.OnEvent(nil, sdk.Event{
@@ -344,4 +371,89 @@ func TestPureGoAutoRetrainOnObservationGrowth(t *testing.T) {
 		t.Fatalf("unexpected retrained model metadata: %+v", m1)
 	}
 	_ = p.Shutdown(nil)
+}
+
+func TestDwellTimeCacheAndLegacy17FeatureMigration(t *testing.T) {
+	tmpDir := t.TempDir()
+	statsPath := filepath.Join(tmpDir, "vehicle_daily_stats.json")
+	statsJSON := `{
+		"vehicles": {
+			"bus-1": {"line_id": "027", "line_label": "27", "current_route_stops_done": 5, "current_route_avg_dwell_sec": 42.0, "day_stops_total": 20, "day_avg_dwell_sec": 35.0},
+			"bus-2": {"line_id": "027", "line_label": "27", "current_route_stops_done": 3, "current_route_avg_dwell_sec": 58.0, "day_stops_total": 10, "day_avg_dwell_sec": 45.0}
+		}
+	}`
+	if err := os.WriteFile(statsPath, []byte(statsJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := NewDwellStatsCache(statsPath)
+	cache.MaybeReload(time.Now().UTC())
+	rAvg, dAvg, ok := cache.Lookup("27", "27")
+	if !ok || math.Abs(rAvg-50.0) > 0.1 || math.Abs(dAvg-40.0) > 0.1 {
+		t.Fatalf("unexpected dwell lookup for line 27: route=%.1f day=%.1f ok=%v", rAvg, dAvg, ok)
+	}
+	rDef, dDef, okDef := cache.Lookup("999", "999")
+	if okDef || rDef != DefaultDwellSec || dDef != DefaultDwellSec {
+		t.Fatalf("expected fallback %.1fs for unknown line, got %.1f/%.1f ok=%v", DefaultDwellSec, rDef, dDef, okDef)
+	}
+
+	// Write a legacy 17-feature delay_ml_model.json and verify automatic atomic migration
+	legacyModelPath := filepath.Join(tmpDir, "delay_ml_model.json")
+	legacyJSON := `{
+		"model_version": "gbdt-madrid-v1-legacy",
+		"trained_at": "2026-12-10T10:00:00Z",
+		"feature_names": ["f1","f2","f3","f4","f5","f6","f7","f8","f9","f10","f11","f12","f13","f14","f15","f16","f17"],
+		"base_score": 0,
+		"learning_rate": 0.08,
+		"residual_std_sec": 100,
+		"trees": [{"nodes": [{"f": -1, "t": 0, "l": -1, "r": -1, "v": 10}]}]
+	}`
+	if err := os.WriteFile(legacyModelPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p := NewTrafficGraphPlugin()
+	p.mlModelPath = legacyModelPath
+	p.obsLogger = NewMLObservationLogger(filepath.Join(tmpDir, "obs.jsonl"))
+	p.dwellCache = cache
+	defer func() { _ = p.Shutdown(nil) }()
+
+	m, metrics := p.ensureMLModelLoaded(nil)
+	if m == nil || len(m.FeatureNames) != NumDelayFeatures {
+		t.Fatalf("expected migrated 19-feature model, got %+v", m)
+	}
+	if metrics == nil || metrics.FeatureCount != NumDelayFeatures || !metrics.DwellFeatureEnabled {
+		t.Fatalf("expected valid MLModelMetricsReport on migration, got %+v", metrics)
+	}
+
+	// Verify hold-out evaluation with >=50 real observations
+	obsPath := filepath.Join(tmpDir, "obs_real.jsonl")
+	logger := NewMLObservationLogger(obsPath)
+	for i := 0; i < 60; i++ {
+		_ = logger.Append(MLObservationRecord{
+			Timestamp: time.Now().UTC().Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+			LineID:    "027",
+			StopID:    "S1",
+			Features: DelayMLFeatures{
+				BPRDelaySec:      60 + float64(i%20),
+				RouteT0Sec:       900,
+				MeanCarga:        0.55,
+				RouteAvgDwellSec: 35,
+				DailyAvgDwellSec: 30,
+			},
+			BPRDelaySec:      60 + i%20,
+			ObservedDelaySec: 110 + i%30,
+			ResidualSec:      50 + i%15,
+		})
+	}
+	hybridModel, err := TrainAndSaveDelayMLModel(obsPath, legacyModelPath, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("TrainAndSaveDelayMLModel hybrid: %v", err)
+	}
+	if hybridModel.LastMetrics == nil || hybridModel.LastMetrics.TrainingPhase != "hybrid" {
+		t.Fatalf("expected hybrid phase, got %+v", hybridModel.LastMetrics)
+	}
+	if hybridModel.LastMetrics.ValidationSamples != 12 {
+		t.Fatalf("expected 12 temporal hold-out val samples (20%% of 60), got %d", hybridModel.LastMetrics.ValidationSamples)
+	}
 }
