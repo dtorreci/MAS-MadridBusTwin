@@ -277,8 +277,13 @@ func percentile90(vals []float64) float64 {
 	return cp[idx]
 }
 
+// CurrentObsVersion is incremented whenever observation labeling semantics change,
+// ensuring legacy observations on disk are ignored during retraining.
+const CurrentObsVersion = 2
+
 // MLObservationRecord stores a labeled feature vector for continuous offline/periodic retraining.
 type MLObservationRecord struct {
+	ObsVersion       int             `json:"obs_version,omitempty"`
 	Timestamp        string          `json:"timestamp"`
 	LineID           string          `json:"line_id"`
 	StopID           string          `json:"stop_id"`
@@ -324,7 +329,14 @@ func (l *MLObservationLogger) ensureCountLocked() int {
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	n := 0
 	for sc.Scan() {
-		if strings.TrimSpace(sc.Text()) != "" {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var hdr struct {
+			ObsVersion int `json:"obs_version"`
+		}
+		if err := json.Unmarshal([]byte(line), &hdr); err == nil && hdr.ObsVersion >= CurrentObsVersion {
 			n++
 		}
 	}
@@ -362,6 +374,9 @@ func (l *MLObservationLogger) Append(rec MLObservationRecord) error {
 		return err
 	}
 	defer f.Close()
+	if rec.ObsVersion == 0 {
+		rec.ObsVersion = CurrentObsVersion
+	}
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return err

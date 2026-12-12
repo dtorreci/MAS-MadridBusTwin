@@ -404,25 +404,28 @@ func TestPureGoAutoRetrainOnObservationGrowth(t *testing.T) {
 			},
 		},
 	}
-	p.latestPredByLine["27"] = BusDelayPredictionItem{
-		LineID:          "027",
-		ScheduledETASec: 300,
-		BPRDelaySec:     60,
-		Features: DelayMLFeatures{
-			BPRDelaySec:    60,
-			RouteT0Sec:     900,
-			MeanCarga:      65.0,
-			HasEMTAlert:    1,
-			EMTAlertImpact: 0.85,
+	baseTS := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	p.latestPredByLine["27"] = cachedLinePred{
+		UpdatedAt: baseTS,
+		Item: BusDelayPredictionItem{
+			LineID:          "027",
+			ScheduledETASec: 300,
+			BPRDelaySec:     60,
+			Features: DelayMLFeatures{
+				BPRDelaySec:    60,
+				RouteT0Sec:     900,
+				MeanCarga:      65.0,
+				HasEMTAlert:    1,
+				EMTAlertImpact: 0.85,
+			},
 		},
 	}
 	p.mu.Unlock()
 
 	// 3. Emit 25 stop-to-stop BusStopArrival pairs via Bindu OnEvent to trigger observation-growth retraining
-	baseTS := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 25; i++ {
 		vehID := fmt.Sprintf("emt-live-27-%d", i)
-		tStart := baseTS.Add(time.Duration(i) * time.Minute)
+		tStart := baseTS.Add(time.Duration(i) * 20 * time.Second)
 		tEnd := tStart.Add(time.Duration(390+(i%5)*30) * time.Second)
 		_, err := p.OnEvent(nil, sdk.Event{
 			MessageType: "BusStopArrival",
@@ -590,5 +593,86 @@ func TestBootstrapModelCargaSensitivity(t *testing.T) {
 	}
 	if residuals[3] <= residuals[0] {
 		t.Fatalf("expected higher residual at carga=90 than carga=5, got %v", residuals)
+	}
+}
+
+func TestObservationLabelQualityGuards(t *testing.T) {
+	// 1. Sentinel & distance validation: ETA=0 at 3000m or 0/0 must be rejected.
+	if isValidStopArrival(0, 3000) {
+		t.Fatalf("expected ETA=0 at 3000m to be rejected")
+	}
+	if isValidStopArrival(0, 0) {
+		t.Fatalf("expected ETA=0 at distance=0 to be rejected")
+	}
+	if isValidStopArrival(-1, 100) {
+		t.Fatalf("expected negative ETA sentinel to be rejected")
+	}
+	if !isValidStopArrival(0, 50) {
+		t.Fatalf("expected dwelling bus (ETA=0, dist=50m) to be accepted")
+	}
+	if !isValidStopArrival(15, 0) {
+		t.Fatalf("expected arriving bus (ETA=15, dist=0) to be accepted")
+	}
+
+	// 2. LineID vs LineLabel matching (e.g. Buho ID "501" vs label "N1").
+	routes := []RouteSequence{
+		{
+			LineID:      "501",
+			LineLabel:   "N1",
+			DirectionID: 0,
+			Stops: []RouteStopRef{
+				{StopID: "B1", ScheduledSec: 0},
+				{StopID: "B2", ScheduledSec: 240},
+			},
+		},
+	}
+	if seg, dir, ok := scheduledSegmentSec(routes, "501", "B1", "B2"); !ok || seg != 240 || dir != "outbound" {
+		t.Fatalf("expected match by LineID 501, got seg=%d dir=%q ok=%v", seg, dir, ok)
+	}
+	if seg, dir, ok := scheduledSegmentSec(routes, "N1", "B1", "B2"); !ok || seg != 240 || dir != "outbound" {
+		t.Fatalf("expected match by LineLabel N1, got seg=%d dir=%q ok=%v", seg, dir, ok)
+	}
+
+	// 3. Legacy v1 observations (obs_version == 0) must be ignored during Count & training.
+	tmpDir := t.TempDir()
+	obsFile := filepath.Join(tmpDir, "ml_observations.jsonl")
+	modelFile := filepath.Join(tmpDir, "delay_ml_model.json")
+	legacyLine := `{"timestamp":"2026-12-12T10:00:00Z","line_id":"027","stop_id":"S1","bpr_delay_sec":300,"observed_delay_sec":0,"residual_sec":-300}` + "\n"
+	if err := os.WriteFile(obsFile, []byte(strings.Repeat(legacyLine, 250)), 0o644); err != nil {
+		t.Fatalf("write legacy obs: %v", err)
+	}
+	logger := NewMLObservationLogger(obsFile)
+	if cnt := logger.Count(); cnt != 0 {
+		t.Fatalf("expected legacy v1 observations not to count toward v2, got %d", cnt)
+	}
+	m, err := TrainAndSaveDelayMLModel(obsFile, modelFile, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("TrainAndSaveDelayMLModel: %v", err)
+	}
+	if m.LastMetrics.TrainingPhase != "prior_only" || m.NumRealSamples != 0 {
+		t.Fatalf("expected legacy v1 observations to be discarded (prior_only, 0 real), got phase=%s real=%d", m.LastMetrics.TrainingPhase, m.NumRealSamples)
+	}
+
+	// 4. Stale prediction (> MaxPredStaleness) must not label observations.
+	p := NewTrafficGraphPlugin()
+	p.obsLogger = NewMLObservationLogger(filepath.Join(tmpDir, "obs_v2.jsonl"))
+	t0 := time.Date(2026, 12, 12, 13, 0, 0, 0, time.UTC)
+	p.mu.Lock()
+	p.engine = &TrafficEngine{Artifact: TrafficGraphArtifact{Routes: routes}}
+	p.latestPredByLine["501|OUTBOUND"] = cachedLinePred{
+		UpdatedAt: t0.Add(-30 * time.Minute),
+		Item:      BusDelayPredictionItem{LineID: "501", LineLabel: "N1", Direction: "outbound", ScheduledETASec: 240, BPRDelaySec: 40},
+	}
+	p.mu.Unlock()
+	p.recordArrivalObservation(map[string]any{
+		"line_id": "501", "stop_id": "B1", "vehicle_id": "v1",
+		"telemetry_source": "LIVE_EMT_API", "estimate_arrive_sec": 10, "updated_at": t0.Format(time.RFC3339),
+	}, t0)
+	p.recordArrivalObservation(map[string]any{
+		"line_id": "501", "stop_id": "B2", "vehicle_id": "v1",
+		"telemetry_source": "LIVE_EMT_API", "estimate_arrive_sec": 10, "updated_at": t0.Add(300 * time.Second).Format(time.RFC3339),
+	}, t0.Add(300*time.Second))
+	if p.obsLogger.Count() != 0 {
+		t.Fatalf("expected stale prediction (>20m) not to produce observation")
 	}
 }

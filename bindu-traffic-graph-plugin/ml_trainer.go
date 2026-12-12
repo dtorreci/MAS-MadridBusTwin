@@ -168,6 +168,9 @@ func loadRealObservationSamples(obsPath string) ([]mlSample, error) {
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			continue
 		}
+		if rec.ObsVersion < CurrentObsVersion {
+			continue
+		}
 		res := float64(rec.ResidualSec)
 		if res < -600 {
 			res = -600
