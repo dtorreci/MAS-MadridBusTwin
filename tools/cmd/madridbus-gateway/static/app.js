@@ -50,7 +50,35 @@ const I18N = {
     tab_stops: 'Paradas',
     tab_alerts: 'Alertas',
     sheet_hide: 'Mapa',
-    sheet_show: 'Panel'
+    sheet_show: 'Panel',
+    alert_view_map: 'Ver en el mapa',
+    alert_follow_bus: 'Seguir bus',
+    alert_close: 'Cerrar',
+    alert_locate_title: 'Ir a la zona en el mapa',
+    alert_no_location: 'Esta alerta no incluye parada, bus ni tramo geolocalizable.',
+    alert_loc_bus: 'Ubicado en bus en vivo',
+    alert_loc_stop: 'Ubicado en parada',
+    alert_loc_corridor: 'Ubicado en tramo vial',
+    alert_loc_line: 'Ubicado en recorrido de la línea',
+    alert_lbl_line: 'Línea',
+    alert_lbl_bus: 'Bus',
+    alert_lbl_stop: 'Parada',
+    alert_lbl_delay: 'Retraso est.',
+    alert_lbl_conf: 'Confianza ML',
+    alert_lbl_cat: 'Categoría',
+    alert_lbl_incident: 'Incidente vial',
+    alert_lbl_updated: 'Actualizada',
+    alert_lbl_timestamp: 'Timestamp',
+    dwell_moving: 'En ruta',
+    dwell_at_stop: 'En parada',
+    dwell_departing: 'Saliendo',
+    alert_lbl_eta: 'ETA prog. / ML',
+    alert_lbl_bus_lane: 'Carril bus',
+    alert_lbl_streets: 'Calles afectadas',
+    alert_lbl_edge: 'Tramo',
+    alert_lbl_type: 'Tipo',
+    alert_yes: 'Sí',
+    alert_no: 'No'
   },
   en: {
     follow_btn: 'Follow Bus',
@@ -89,11 +117,11 @@ const I18N = {
     analytics_day_hdr: 'Full-Day Aggregate (Same Bus)',
     analytics_past_hdr: 'Past Routes Today',
     analytics_stops_done: 'Stops Done',
-    analytics_avg_dwell: 'Avg Dwell',
-    analytics_max_dwell: 'Max Dwell',
+    analytics_avg_dwell: 'Avg Stop Time',
+    analytics_max_dwell: 'Max Stop Time',
     analytics_day_routes: 'Past Trips',
     analytics_day_stops: 'Day Stops',
-    analytics_day_avg: 'Day Avg',
+    analytics_day_avg: 'Daily Avg Stop',
     analytics_no_past: 'No completed trips yet today',
     analytics_live_badge: 'LIVE MEASURED (EMT)',
     analytics_gtfs_badge: 'GTFS SCHEDULE EST.',
@@ -103,7 +131,35 @@ const I18N = {
     tab_stops: 'Stops',
     tab_alerts: 'Alerts',
     sheet_hide: 'Map',
-    sheet_show: 'Panel'
+    sheet_show: 'Panel',
+    alert_view_map: 'View on map',
+    alert_follow_bus: 'Follow bus',
+    alert_close: 'Close',
+    alert_locate_title: 'Fly to zone on map',
+    alert_no_location: 'This alert has no geolocatable stop, bus, or road segment.',
+    alert_loc_bus: 'Located at live bus',
+    alert_loc_stop: 'Located at stop',
+    alert_loc_corridor: 'Located at road segment',
+    alert_loc_line: 'Located along line route',
+    alert_lbl_line: 'Line',
+    alert_lbl_bus: 'Bus',
+    alert_lbl_stop: 'Stop',
+    alert_lbl_delay: 'Est. delay',
+    alert_lbl_conf: 'ML confidence',
+    alert_lbl_cat: 'Category',
+    alert_lbl_incident: 'Road incident',
+    alert_lbl_updated: 'Updated',
+    alert_lbl_timestamp: 'Timestamp',
+    dwell_moving: 'Moving',
+    dwell_at_stop: 'At stop',
+    dwell_departing: 'Departing',
+    alert_lbl_eta: 'Sched. / ML ETA',
+    alert_lbl_bus_lane: 'Bus lane',
+    alert_lbl_streets: 'Affected streets',
+    alert_lbl_edge: 'Segment',
+    alert_lbl_type: 'Type',
+    alert_yes: 'Yes',
+    alert_no: 'No'
   }
 };
 
@@ -133,6 +189,9 @@ const state = {
   trafficEdgeState: {},
   trafficPredictions: [],
   trafficAlerts: [],
+  renderedAlerts: [],
+  activeAlertModalItem: null,
+  highlightedAlertPoint: null,
   mlMetrics: null,
   showTrafficLayer: true,
   savedStops: [],
@@ -484,6 +543,23 @@ function renderDeckLayers() {
       }
     }
 
+    if (state.highlightedAlertPoint && state.highlightedAlertPoint.lon && state.highlightedAlertPoint.lat) {
+      layers.push(new deck.ScatterplotLayer({
+        id: 'highlighted-alert-zone',
+        data: [state.highlightedAlertPoint],
+        pickable: false,
+        stroked: true,
+        filled: true,
+        getPosition: d => [d.lon, d.lat],
+        getRadius: 42,
+        radiusMinPixels: 14,
+        radiusMaxPixels: 34,
+        getFillColor: [245, 158, 11, 55],
+        getLineColor: [245, 158, 11, 255],
+        lineWidthMinPixels: 3
+      }));
+    }
+
     layers.push(
       new deck.PolygonLayer({
         id: 'emt-buses-3d',
@@ -551,6 +627,7 @@ async function fetchNetwork() {
       state.shapes = data.shapes || {};
       renderLinesList();
       renderDeckLayers();
+      renderAlerts();
     }
   } catch (_) {}
 }
@@ -821,6 +898,38 @@ function formatShortTime(iso) {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function formatTimestamp(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(state.lang === 'en' ? 'en-GB' : 'es-ES', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
+function formatDwellState(dwellState) {
+  if (dwellState === 'DWELLING_AT_STOP') return t('dwell_at_stop');
+  if (dwellState === 'DEPARTING') return t('dwell_departing');
+  return t('dwell_moving');
+}
+
+function getAlertRawTimestamp(item) {
+  const d = (item && item.raw) || {};
+  return d.updated_at || d.created_at || d.timestamp || '';
+}
+
+function getAlertTimestampMs(item) {
+  const raw = getAlertRawTimestamp(item);
+  if (!raw) return 0;
+  const ms = Date.parse(raw);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
 function renderFollowedBusCard() {
   const box = document.getElementById('busDetailBox');
   const pill = document.getElementById('busDwellBadge');
@@ -831,7 +940,7 @@ function renderFollowedBusCard() {
     return;
   }
   if (pill) {
-    pill.textContent = bus.dwell_state || 'MOVING';
+    pill.textContent = formatDwellState(bus.dwell_state);
     pill.className = 'badge ' + (
       bus.dwell_state === 'DWELLING_AT_STOP' ? 'b-warn' :
       bus.dwell_state === 'DEPARTING' ? 'b-acc' : 'b-ok'
@@ -1078,40 +1187,319 @@ function renderSavedStops() {
   }).join('');
 }
 
+function normalizeLineToken(v) {
+  return String(v || '').trim().toUpperCase().replace(/^L(?=\d)/, '').replace(/^0+(?=\d)/, '');
+}
+
+function findStopById(stopId) {
+  const id = String(stopId || '').trim();
+  if (!id) return null;
+  return (state.savedStops || []).find(s => String(s.stop_id) === id) ||
+    (state.stops || []).find(s => String(s.stop_id) === id) || null;
+}
+
+function resolveAlertLocation(item) {
+  if (!item || !item.raw) return null;
+  const d = item.raw;
+
+  const busId = String(d.bus_id || d.vehicle_id || '').trim();
+  if (busId) {
+    const v = (state.vehicles || []).find(x => String(x.vehicle_id) === busId);
+    if (v && Number(v.lat) && Number(v.lon)) {
+      return {
+        lon: Number(v.lon),
+        lat: Number(v.lat),
+        zoom: 16.3,
+        kind: 'bus',
+        vehicleId: v.vehicle_id,
+        label: t('alert_loc_bus') + ' (' + v.vehicle_id + ')'
+      };
+    }
+  }
+
+  const stopId = String(d.target_stop_id || d.stop_id || '').trim();
+  if (stopId) {
+    const st = findStopById(stopId);
+    if (st) {
+      const lat = Number(st.lat || st.stop_lat);
+      const lon = Number(st.lon || st.stop_lon);
+      if (lat && lon) {
+        return {
+          lon,
+          lat,
+          zoom: 16.5,
+          kind: 'stop',
+          stopId: st.stop_id,
+          label: t('alert_loc_stop') + ' ' + st.stop_id + (st.stop_name ? ' · ' + st.stop_name : '')
+        };
+      }
+    }
+  }
+
+  const edgeId = String(d.current_edge_id || (Array.isArray(d.bottleneck_edges) && d.bottleneck_edges[0]) || '').trim();
+  if (edgeId) {
+    const corr = (state.trafficCorridors || []).find(c => String(c.edge_id) === edgeId);
+    if (corr && Array.isArray(corr.path) && corr.path.length > 0) {
+      const mid = corr.path[Math.floor(corr.path.length / 2)];
+      if (Array.isArray(mid) && mid.length >= 2) {
+        return {
+          lon: Number(mid[0]),
+          lat: Number(mid[1]),
+          zoom: 15.6,
+          kind: 'corridor',
+          label: t('alert_loc_corridor') + ' (' + edgeId + ')'
+        };
+      }
+    }
+  }
+
+  const lineTok = normalizeLineToken(d.line_label || d.line_id);
+  if (lineTok) {
+    const lineVeh = (state.vehicles || []).find(v =>
+      normalizeLineToken(v.line_label) === lineTok || normalizeLineToken(v.line_id) === lineTok
+    );
+    if (lineVeh && Number(lineVeh.lat) && Number(lineVeh.lon)) {
+      return {
+        lon: Number(lineVeh.lon),
+        lat: Number(lineVeh.lat),
+        zoom: 15.2,
+        kind: 'line',
+        vehicleId: lineVeh.vehicle_id,
+        label: t('alert_loc_line') + ' L' + (d.line_label || d.line_id)
+      };
+    }
+    const route = (state.routes || []).find(r =>
+      normalizeLineToken(r.line_label) === lineTok || normalizeLineToken(r.line_id) === lineTok
+    );
+    const shapeEntries = Object.entries(state.shapes || {});
+    const matchShape = route && route.shape_id && state.shapes[route.shape_id]
+      ? state.shapes[route.shape_id]
+      : (shapeEntries.find(([sid]) => normalizeLineToken(sid).startsWith(lineTok)) || [])[1];
+    if (Array.isArray(matchShape) && matchShape.length > 0) {
+      const mid = matchShape[Math.floor(matchShape.length / 2)];
+      if (Array.isArray(mid) && mid.length >= 2) {
+        return {
+          lon: Number(mid[0]),
+          lat: Number(mid[1]),
+          zoom: 14.2,
+          kind: 'line',
+          label: t('alert_loc_line') + ' L' + (d.line_label || d.line_id)
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function flyToAlertZone(item) {
+  const loc = resolveAlertLocation(item);
+  if (!loc) return false;
+  setCameraMode('FREE_ORBIT');
+  state.highlightedAlertPoint = { lon: loc.lon, lat: loc.lat, label: loc.label };
+  renderDeckLayers();
+  if (map) {
+    try {
+      map.flyTo({ center: [loc.lon, loc.lat], zoom: loc.zoom || 16, pitch: 50, duration: 850 });
+    } catch (_) {}
+  }
+  if (isMobileViewport()) {
+    setMobileSheetCollapsed(true);
+  }
+  return true;
+}
+
+function alertSeverityClass(levelOrSev) {
+  const s = String(levelOrSev || '').toUpperCase();
+  if (s.includes('CRIT') || s.includes('SEVERE') || s.includes('HIGH') || s.includes('MAJOR')) return 'sev-critical';
+  if (s.includes('INFO') || s.includes('LOW')) return 'sev-info';
+  return 'sev-warn';
+}
+
+function alertBadgeClass(levelOrSev) {
+  const s = String(levelOrSev || '').toUpperCase();
+  if (s.includes('CRIT') || s.includes('SEVERE') || s.includes('HIGH') || s.includes('MAJOR')) return 'b-bad';
+  if (s.includes('INFO') || s.includes('LOW')) return 'b-acc';
+  return 'b-warn';
+}
+
+function openAlertModal(idx) {
+  const item = state.renderedAlerts[idx];
+  if (!item) return;
+  const modal = document.getElementById('alertModal');
+  const badgesEl = document.getElementById('alertModalBadges');
+  const titleEl = document.getElementById('alertModalTitle');
+  const bodyEl = document.getElementById('alertModalBody');
+  const locHintEl = document.getElementById('alertModalLocHint');
+  const flyBtn = document.getElementById('alertModalFlyBtn');
+  const followBtn = document.getElementById('alertModalFollowBtn');
+  if (!modal || !badgesEl || !titleEl || !bodyEl) return;
+
+  state.activeAlertModalItem = item;
+  const d = item.raw || {};
+  const loc = resolveAlertLocation(item);
+
+  const kvRow = (label, val) => {
+    if (val === undefined || val === null || val === '') return '';
+    return '<div class="modal-kv-item"><span>' + esc(label) + '</span><b>' + esc(String(val)) + '</b></div>';
+  };
+
+  let badgesHtml = '';
+  let titleText = '';
+  let descText = '';
+  let kvHtml = '';
+
+  const rawTs = getAlertRawTimestamp(item);
+  const tsLabel = rawTs ? formatTimestamp(rawTs) : '--';
+
+  if (item.kind === 'ml_alert') {
+    const lvl = d.alert_level || 'DELAY';
+    badgesHtml += '<span class="badge ' + alertBadgeClass(lvl) + '">ML ' + esc(lvl) + '</span>';
+    if (d.alert_category && d.alert_category !== 'NONE') {
+      badgesHtml += '<span class="badge b-acc">' + esc(d.alert_category) + '</span>';
+    }
+    titleText = 'L' + (d.line_id || '--') + ' · +' + Math.round((Number(d.predicted_delay_sec) || 0) / 60) + ' min';
+    descText = d.prediction_explanation || d.summary || '';
+    const st = d.target_stop_id ? findStopById(d.target_stop_id) : null;
+    const stopLabel = d.target_stop_id ? (d.target_stop_id + (st && st.stop_name ? ' · ' + st.stop_name : '')) : '';
+    const conf = Number(d.ml_confidence) > 0 ? Math.round(Number(d.ml_confidence) * 100) + '%' : '--';
+    kvHtml = [
+      kvRow(t('alert_lbl_line'), d.line_id ? 'L' + d.line_id : ''),
+      kvRow(t('alert_lbl_bus'), d.bus_id),
+      kvRow(t('alert_lbl_stop'), stopLabel),
+      kvRow(t('alert_lbl_delay'), '+' + Math.round((Number(d.predicted_delay_sec) || 0) / 60) + ' min (' + (Number(d.predicted_delay_sec) || 0) + 's)'),
+      kvRow(t('alert_lbl_conf'), conf),
+      kvRow(t('alert_lbl_incident'), d.affected_by_incident ? t('alert_yes') : t('alert_no')),
+      kvRow(t('alert_lbl_timestamp'), tsLabel)
+    ].join('');
+  } else if (item.kind === 'ml_pred') {
+    badgesHtml += '<span class="badge b-warn">ML ETA</span>';
+    if (d.alert_category && d.alert_category !== 'NONE') {
+      badgesHtml += '<span class="badge b-acc">' + esc(d.alert_category) + '</span>';
+    }
+    titleText = 'L' + (d.line_label || d.line_id || '--') + ' · ' + (d.target_stop_name || d.target_stop_id || '');
+    descText = d.prediction_explanation || '';
+    const conf = Number(d.ml_confidence) > 0 ? Math.round(Number(d.ml_confidence) * 100) + '%' : '--';
+    const etaStr = formatETA(d.scheduled_eta_sec) + ' -> ' + formatETA(d.predicted_eta_sec);
+    kvHtml = [
+      kvRow(t('alert_lbl_line'), 'L' + (d.line_label || d.line_id || '--') + (d.direction ? ' (' + d.direction + ')' : '')),
+      kvRow(t('alert_lbl_bus'), d.bus_id),
+      kvRow(t('alert_lbl_stop'), d.target_stop_name || d.target_stop_id),
+      kvRow(t('alert_lbl_delay'), '+' + Math.round((Number(d.predicted_delay_sec) || 0) / 60) + ' min'),
+      kvRow(t('alert_lbl_eta'), etaStr),
+      kvRow(t('alert_lbl_conf'), conf),
+      kvRow(t('alert_lbl_bus_lane'), Math.round((Number(d.bus_lane_coverage_pct) || 0) * 100) + '%'),
+      kvRow(t('alert_lbl_streets'), d.matched_streets),
+      kvRow(t('alert_lbl_edge'), d.current_edge_id),
+      kvRow(t('alert_lbl_timestamp'), tsLabel)
+    ].join('');
+  } else {
+    const sev = d.severity || 'INFO';
+    badgesHtml += '<span class="badge ' + alertBadgeClass(sev) + '">' + esc(sev) + '</span>';
+    if (d.alert_type) badgesHtml += '<span class="badge">' + esc(d.alert_type) + '</span>';
+    titleText = (d.line_id ? 'L' + d.line_id + ' · ' : '') + (d.title || d.alert_type || 'EMT');
+    descText = d.description || '';
+    const st = d.stop_id ? findStopById(d.stop_id) : null;
+    const stopLabel = d.stop_id ? (d.stop_id + (st && st.stop_name ? ' · ' + st.stop_name : '')) : '';
+    kvHtml = [
+      kvRow(t('alert_lbl_line'), d.line_id),
+      kvRow(t('alert_lbl_stop'), stopLabel),
+      kvRow(t('alert_lbl_type'), d.alert_type),
+      kvRow(t('alert_lbl_timestamp'), tsLabel)
+    ].join('');
+  }
+
+  badgesEl.innerHTML = badgesHtml;
+  titleEl.textContent = titleText;
+  bodyEl.innerHTML = (descText ? '<div class="modal-desc">' + esc(descText) + '</div>' : '') +
+    (kvHtml ? '<div class="modal-kv">' + kvHtml + '</div>' : '');
+
+  if (flyBtn) {
+    flyBtn.disabled = !loc;
+    flyBtn.style.display = loc ? '' : 'none';
+  }
+  if (locHintEl) {
+    locHintEl.style.display = 'block';
+    locHintEl.textContent = loc ? loc.label : t('alert_no_location');
+  }
+
+  const liveBusId = String(d.bus_id || d.vehicle_id || '').trim();
+  const hasLiveBus = Boolean(liveBusId && (state.vehicles || []).some(v => String(v.vehicle_id) === liveBusId));
+  if (followBtn) {
+    followBtn.style.display = hasLiveBus ? '' : 'none';
+    followBtn.dataset.busId = liveBusId;
+  }
+
+  modal.style.display = 'flex';
+}
+
+function closeAlertModal() {
+  const modal = document.getElementById('alertModal');
+  if (modal) modal.style.display = 'none';
+  state.activeAlertModalItem = null;
+}
+
 function renderAlerts() {
   const box = document.getElementById('alertsList');
   if (!box) return;
-  const bprItems = (state.trafficAlerts || []).slice(0, 6).map(al => {
-    const conf = Number(al.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(al.ml_confidence) * 100) + '%' : '';
-    const cat = al.alert_category && al.alert_category !== 'NONE' ? ' [' + esc(al.alert_category) + ']' : '';
-    const detail = al.prediction_explanation || al.summary || (al.bus_id + ' -> ' + al.target_stop_id);
-    return '<div class="alert-item">' +
-      '<b>[ML ' + esc(al.alert_level || 'DELAY') + '] L' + esc(al.line_id || '') + '</b>' + cat + ' · +' + Math.round((Number(al.predicted_delay_sec) || 0) / 60) + ' min' + conf +
-      '<div style="color:var(--dim)">' + esc(detail) + '</div>' +
-    '</div>';
-  });
-  const predItems = (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).map(p => {
-    const conf = Number(p.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(p.ml_confidence) * 100) + '%' : '';
-    const cat = p.alert_category && p.alert_category !== 'NONE' ? ' · ' + esc(p.alert_category) : '';
-    const expl = p.prediction_explanation ? '<div style="color:var(--dim)">' + esc(p.prediction_explanation) + '</div>' : '';
-    return '<div class="alert-item">' +
-      '<b>[ML ETA] L' + esc(p.line_label || p.line_id || '') + '</b> · ' + esc(p.target_stop_name || p.target_stop_id || '') + ' (+' + Math.round(Number(p.predicted_delay_sec) / 60) + 'm' + conf + ')' +
-      '<div style="color:var(--dim)">Bus ' + esc(p.bus_id || '') + ' · Carril bus ' + Math.round((Number(p.bus_lane_coverage_pct) || 0) * 100) + '%' + cat + '</div>' +
-      expl +
-    '</div>';
-  });
-  const emtItems = (state.alerts || []).slice(0, 8).map(al =>
-    '<div class="alert-item">' +
-      '<b>[' + esc(al.severity || 'INFO') + '] ' + esc(al.line_id || '') + '</b> · ' + esc(al.title || al.alert_type || '') +
-      '<div style="color:var(--dim)">' + esc(al.description || '') + '</div>' +
-    '</div>'
-  );
-  const combined = bprItems.concat(predItems, emtItems);
-  if (!combined.length) {
+  const items = [];
+  (state.trafficAlerts || []).slice(0, 6).forEach(al => items.push({ kind: 'ml_alert', raw: al }));
+  (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).forEach(p => items.push({ kind: 'ml_pred', raw: p }));
+  (state.alerts || []).slice(0, 8).forEach(al => items.push({ kind: 'emt', raw: al }));
+
+  items.sort((a, b) => getAlertTimestampMs(b) - getAlertTimestampMs(a));
+  state.renderedAlerts = items;
+  if (!items.length) {
     box.innerHTML = '<div style="color:var(--dim);font-size:11px">' + t('no_alerts') + '</div>';
     return;
   }
-  box.innerHTML = combined.join('');
+
+  box.innerHTML = items.map((item, idx) => {
+    const loc = resolveAlertLocation(item);
+    const rawTs = getAlertRawTimestamp(item);
+    const timeHtml = rawTs ? '<span class="alert-item-time">' + esc(formatShortTime(rawTs)) + '</span>' : '';
+    const locBtn = loc
+      ? '<button type="button" class="alert-locate-btn" data-action="locate-alert" data-alert-idx="' + idx + '" title="' + escAttr(t('alert_locate_title')) + '" aria-label="' + escAttr(t('alert_locate_title')) + '">📍</button>'
+      : '';
+
+    if (item.kind === 'ml_alert') {
+      const al = item.raw;
+      const conf = Number(al.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(al.ml_confidence) * 100) + '%' : '';
+      const cat = al.alert_category && al.alert_category !== 'NONE' ? ' [' + esc(al.alert_category) + ']' : '';
+      const detail = al.prediction_explanation || al.summary || (al.bus_id + ' -> ' + al.target_stop_id);
+      return '<div class="alert-item ' + alertSeverityClass(al.alert_level) + '" role="button" tabindex="0" data-alert-idx="' + idx + '">' +
+        '<div class="alert-item-hdr">' +
+          '<div class="alert-item-title"><b>[ML ' + esc(al.alert_level || 'DELAY') + '] L' + esc(al.line_id || '') + '</b>' + cat + ' · +' + Math.round((Number(al.predicted_delay_sec) || 0) / 60) + ' min' + conf + '</div>' +
+          timeHtml + locBtn +
+        '</div>' +
+        '<div style="color:var(--dim)">' + esc(detail) + '</div>' +
+      '</div>';
+    }
+
+    if (item.kind === 'ml_pred') {
+      const p = item.raw;
+      const conf = Number(p.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(p.ml_confidence) * 100) + '%' : '';
+      const cat = p.alert_category && p.alert_category !== 'NONE' ? ' · ' + esc(p.alert_category) : '';
+      const expl = p.prediction_explanation ? '<div style="color:var(--dim)">' + esc(p.prediction_explanation) + '</div>' : '';
+      return '<div class="alert-item sev-warn" role="button" tabindex="0" data-alert-idx="' + idx + '">' +
+        '<div class="alert-item-hdr">' +
+          '<div class="alert-item-title"><b>[ML ETA] L' + esc(p.line_label || p.line_id || '') + '</b> · ' + esc(p.target_stop_name || p.target_stop_id || '') + ' (+' + Math.round(Number(p.predicted_delay_sec) / 60) + 'm' + conf + ')</div>' +
+          timeHtml + locBtn +
+        '</div>' +
+        '<div style="color:var(--dim)">Bus ' + esc(p.bus_id || '') + ' · Carril bus ' + Math.round((Number(p.bus_lane_coverage_pct) || 0) * 100) + '%' + cat + '</div>' +
+        expl +
+      '</div>';
+    }
+
+    const al = item.raw;
+    return '<div class="alert-item ' + alertSeverityClass(al.severity) + '" role="button" tabindex="0" data-alert-idx="' + idx + '">' +
+      '<div class="alert-item-hdr">' +
+        '<div class="alert-item-title"><b>[' + esc(al.severity || 'INFO') + '] ' + esc(al.line_id || '') + '</b> · ' + esc(al.title || al.alert_type || '') + '</div>' +
+        timeHtml + locBtn +
+      '</div>' +
+      '<div style="color:var(--dim)">' + esc(al.description || '') + '</div>' +
+    '</div>';
+  }).join('');
 }
 
 async function fetchTrafficCorridors() {
@@ -1362,6 +1750,53 @@ function bindUIEvents() {
     }
     const saveBtn = e.target.closest('button[data-action="toggle-save-stop"]');
     if (saveBtn) toggleSaveStop(saveBtn.getAttribute('data-stop-id'));
+  });
+  byId('alertsList')?.addEventListener('click', (e) => {
+    const locBtn = e.target.closest('button[data-action="locate-alert"]');
+    if (locBtn) {
+      e.stopPropagation();
+      const idx = Number(locBtn.getAttribute('data-alert-idx'));
+      if (!Number.isNaN(idx)) flyToAlertZone(state.renderedAlerts[idx]);
+      return;
+    }
+    const card = e.target.closest('.alert-item[data-alert-idx]');
+    if (card) {
+      const idx = Number(card.getAttribute('data-alert-idx'));
+      if (!Number.isNaN(idx)) openAlertModal(idx);
+    }
+  });
+  byId('alertsList')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.closest('button[data-action="locate-alert"]')) return;
+    const card = e.target.closest('.alert-item[data-alert-idx]');
+    if (card) {
+      e.preventDefault();
+      const idx = Number(card.getAttribute('data-alert-idx'));
+      if (!Number.isNaN(idx)) openAlertModal(idx);
+    }
+  });
+  byId('alertModalClose')?.addEventListener('click', () => closeAlertModal());
+  byId('alertModalCloseBtn')?.addEventListener('click', () => closeAlertModal());
+  byId('alertModal')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'alertModal') closeAlertModal();
+  });
+  byId('alertModalFlyBtn')?.addEventListener('click', () => {
+    const item = state.activeAlertModalItem;
+    closeAlertModal();
+    if (item) flyToAlertZone(item);
+  });
+  byId('alertModalFollowBtn')?.addEventListener('click', (e) => {
+    const busId = e.currentTarget?.dataset?.busId;
+    closeAlertModal();
+    if (busId) {
+      followVehicle(busId);
+      if (isMobileViewport()) setMobileSheetCollapsed(true);
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.activeAlertModalItem) {
+      closeAlertModal();
+    }
   });
   byId('mobileTabs')?.addEventListener('click', (e) => {
     const tabBtn = e.target.closest('button[data-tab-target]');

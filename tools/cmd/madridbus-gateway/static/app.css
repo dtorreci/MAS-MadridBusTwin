@@ -55,7 +55,32 @@
   .arr-row{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-top:1px solid #1e293b;font-size:12px}
   .search-res{background:#0b1120;border:1px solid var(--bd);border-radius:8px;margin-top:6px;max-height:130px;overflow-y:auto}
   .search-item{display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-bottom:1px solid #1e293b;font-size:11px}
-  .alert-item{background:#1f2937aa;border-left:3px solid var(--warn);padding:6px 8px;border-radius:6px;margin-bottom:6px;font-size:11px}
+  .alert-item{background:#1f2937aa;border-left:3px solid var(--warn);padding:6px 8px;border-radius:6px;margin-bottom:6px;font-size:11px;cursor:pointer;transition:background .15s,border-color .15s}
+  .alert-item:hover{background:#334155cc}
+  .alert-item:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+  .alert-item.sev-critical{border-left-color:var(--bad)}
+  .alert-item.sev-warn{border-left-color:var(--warn)}
+  .alert-item.sev-info{border-left-color:var(--acc)}
+  .alert-item-hdr{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+  .alert-item-title{flex:1;min-width:0}
+  .alert-item-time{flex-shrink:0;font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums;margin-top:1px}
+  .alert-locate-btn{flex-shrink:0;padding:2px 6px;border-radius:5px;border:1px solid var(--bd);background:#0b1120aa;color:var(--acc);font-size:11px;line-height:1.2;cursor:pointer}
+  .alert-locate-btn:hover{background:#082f49;border-color:var(--acc)}
+  .modal-backdrop{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(2,6,23,.72);backdrop-filter:blur(5px)}
+  .modal-card{width:100%;max-width:480px;max-height:85dvh;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--bd);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.6);overflow:hidden}
+  .modal-hdr{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:14px 16px 10px;border-bottom:1px solid #1e293b}
+  .modal-hdr-meta{flex:1;min-width:0}
+  .modal-badges{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+  .modal-title{margin:0;font-size:15px;font-weight:800;line-height:1.3;color:var(--fg)}
+  .modal-close-btn{flex-shrink:0;width:30px;height:30px;padding:0;border-radius:8px;background:var(--muted);color:var(--fg);font-size:18px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+  .modal-body{padding:12px 16px;overflow-y:auto;font-size:12px;line-height:1.5;color:var(--fg)}
+  .modal-desc{background:var(--card);border:1px solid #1e293b;border-radius:8px;padding:9px 11px;margin-bottom:10px;color:var(--fg);white-space:pre-wrap;word-break:break-word}
+  .modal-kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+  .modal-kv-item{background:#0b1120;border:1px solid #1e293b;border-radius:8px;padding:6px 9px}
+  .modal-kv-item span{display:block;font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.03em}
+  .modal-kv-item b{display:block;font-size:12px;margin-top:2px;word-break:break-word}
+  .modal-loc-hint{padding:0 16px 8px;font-size:11px;color:var(--dim)}
+  .modal-footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:10px 16px 14px;border-top:1px solid #1e293b;background:#0b112066}
   .ml-metrics-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;margin-bottom:6px;border-radius:6px;background:#0b1120;border:1px solid var(--bd);font-size:10px;color:var(--dim)}
   .ml-metrics-bar .ml-phase{padding:1px 6px;border-radius:999px;font-weight:800;text-transform:uppercase;background:#082f49;color:#38bdf8}
   .msg{margin-top:6px;padding:6px 8px;border-radius:8px;font-size:11px}
@@ -94,6 +119,9 @@
     .kpi-tile span{font-size:10px}
     .kpi-tile b{font-size:14px}
     .alert-item{font-size:13px;padding:8px 10px}
+    .alert-locate-btn{min-height:30px;padding:4px 9px;font-size:12px}
+    .modal-card{max-height:88dvh}
+    .modal-footer button{flex:1 1 auto;min-height:40px}
     .mobile-tabs{
       display:flex;align-items:center;gap:6px;
       position:fixed;left:0;right:0;bottom:0;z-index:25;

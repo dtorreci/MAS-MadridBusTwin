@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=1.3.1">
+<link rel="stylesheet" href="/static/app.css?v=1.3.3">
 </head>
 <body>
 <div id="map"></div>
@@ -95,7 +95,7 @@ const viewerHTML = `<!doctype html>
 </aside>
 
 <aside class="sidebar-right">
-  <section class="panel" data-mobile-tab="stops" style="flex:1 1 auto">
+  <section class="panel" data-mobile-tab="stops" style="flex:1 1 0;min-height:0">
     <div class="panel-hdr">
       <h2 data-i18n="saved_stops_hdr"></h2>
       <span id="savedCountBadge" class="badge b-acc">0</span>
@@ -105,7 +105,7 @@ const viewerHTML = `<!doctype html>
     <div id="savedStopsList" class="scroll" style="margin-top:8px"></div>
   </section>
 
-  <section class="panel" data-mobile-tab="alerts" style="flex:0 0 auto;max-height:230px">
+  <section class="panel" data-mobile-tab="alerts" style="flex:1 1 0;min-height:0">
     <div class="panel-hdr">
       <h2 data-i18n="alerts_hdr"></h2>
       <span class="badge b-warn">[Phone-here]</span>
@@ -115,7 +115,7 @@ const viewerHTML = `<!doctype html>
     </div>
     <div id="waStatusMsg"></div>
     <div id="mlMetricsBadge" class="ml-metrics-bar" style="display:none"></div>
-    <div id="alertsList" class="scroll" style="max-height:110px"></div>
+    <div id="alertsList" class="scroll"></div>
   </section>
 </aside>
 
@@ -129,9 +129,28 @@ const viewerHTML = `<!doctype html>
   <button type="button" id="mobileSheetToggle" class="mobile-tab-btn sec" data-i18n="sheet_hide"></button>
 </nav>
 
+<div id="alertModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="alertModalTitle" style="display:none">
+  <div class="modal-card">
+    <div class="modal-hdr">
+      <div class="modal-hdr-meta">
+        <span id="alertModalBadges" class="modal-badges"></span>
+        <h3 id="alertModalTitle" class="modal-title"></h3>
+      </div>
+      <button type="button" id="alertModalClose" class="modal-close-btn" aria-label="Cerrar">×</button>
+    </div>
+    <div id="alertModalBody" class="modal-body"></div>
+    <div id="alertModalLocHint" class="modal-loc-hint" style="display:none"></div>
+    <div class="modal-footer">
+      <button type="button" id="alertModalFlyBtn" data-i18n="alert_view_map"></button>
+      <button type="button" id="alertModalFollowBtn" class="sec" style="display:none" data-i18n="alert_follow_bus"></button>
+      <button type="button" id="alertModalCloseBtn" class="sec" data-i18n="alert_close"></button>
+    </div>
+  </div>
+</div>
+
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=1.3.1"></script>
+<script src="/static/app.js?v=1.3.3"></script>
 </body>
 </html>
 `
