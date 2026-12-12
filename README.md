@@ -7,7 +7,7 @@
 
 **A declarative, event-driven 3D Digital Twin Multi-Agent System built on Bindu (`v0.52.520`) covering 100% of Madrid capital's Catastro INSPIRE 3D buildings (`811,691` buildings across `481` spatial tiles) and all `238` EMT Madrid bus lines (`4,939` stops), with a self-hosted OpenStreetMap + MapLibre GL JS + deck.gl 3D viewer and real-time EMT MobilityLabs integration.**
 
-> **ISO/IEC Conformance:** See [`docs/LIVE_ISO_AUDIT_REPORT.md`](./docs/LIVE_ISO_AUDIT_REPORT.md) for the automated `bindu-studio iso audit` conformance dossier.
+> **Architecture & ISO/IEC Conformance:** See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the complete technical dossier and [`docs/LIVE_ISO_AUDIT_REPORT.md`](./docs/LIVE_ISO_AUDIT_REPORT.md) for the automated `bindu-studio iso audit` conformance dossier.
 
 ---
 
@@ -18,7 +18,9 @@
 - **Full-City 3D Catastro Ingestion (`28900-MADRID`):** Pure-Go streaming GML parser (`archive/zip` + `encoding/xml` + `EPSG:25830 → WGS84`) transforming Spain's official Catastro INSPIRE 3D dataset (`A.ES.SDGC.BU.28900.zip`) into `481` spatial grid tiles under `data/artifacts/buildings_tiles/` served on demand outside the SQLite message ledger.
 - **Complete EMT Madrid Transit Network & Live Telemetry:** Parses `transitEMT.zip` (`238` lines including *Búho* `N*` and `C1`/`C2`, `4,939` stops, `474` shapes, `35,374` trips), fuses live GTFS-RT `servicealerts/proto` (pure-Go protobuf wire decoder) with MobilityLabs OpenAPI v2/v3 arrivals (`LIVE_EMT_API`) on a 20-second cadence, and drives a deterministic stop-dwell state machine (`MOVING` → `DWELLING_AT_STOP` → `DEPARTING`).
 - **Bounded Digital Twins & Daily Vehicle KPIs:** `bindu-madridbus-plugin` emits ephemeral `RawBusTelemetry` and `RawStopArrival` (`persist: false`), materialized in sub-millisecond CEL reactors into bounded `BusVehicleTwin` (`count=100`) and `BusStopArrival` (`count=40`), plus incremental per-vehicle `BusVehicleTripStats` (`count=100`) tracking completed stops, current-route vs. full-day average dwell time, and past routes today.
-- **Self-Hosted 3D WebGL Viewer & BFF Gateway (`127.0.0.1:8789`):** `madridbus-gateway` isolates Bindu credentials and SQL endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** (BSD-3-Clause) and **deck.gl `9.0.35`** (MIT) locally with SRI SHA-384 hashes and strict `script-src 'self'` CSP over **OpenStreetMap / OpenFreeMap** (ODbL), supports `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, per-vehicle route/daily dwell analytics (`GET /api/v1/vehicle/stats`) with color-coded 3D stop halos & completed/remaining route paths, multi-line filters, saved-stop ETAs, and a `--public-readonly` mode for safe public exposure via Cloudflare Tunnel.
+- **OSM Directed Traffic Graph & BPR Interpolation (`bindu-traffic-graph-plugin`):** Builds a directed OpenStreetMap road graph with Informo Madrid (`pm.xml`) loop-detector snapping and a bounded Network-IDW sparse weight matrix `W` (`700 m` radius), fuses live road incidents (`incidencias-viapublica.xml`), and evaluates bus-lane-aware Bureau of Public Roads (BPR) corridor congestion (`BusLaneGamma = 0.35` vs `SharedLaneGamma = 1.0`).
+- **Pure-Go GBDT ML Delay Predictor & EMT Alert Fusion:** Extracts a 17-feature vector (`DelayMLFeatures`) combining BPR physics, corridor traffic percentiles, Spanish NLP classification of EMT `TransitAlertEvent`s (`manifestacion`, `acto_religioso`, `corte_obras`, etc.), and cyclical time-of-day, running a 35-tree GBDT ensemble with background auto-retraining from live `BusStopArrival` observations (`ml_observations.jsonl` → atomic `delay_ml_model.json`).
+- **Self-Hosted 3D WebGL Viewer & BFF Gateway (`127.0.0.1:8789`):** `madridbus-gateway` isolates Bindu credentials and SQL endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** (BSD-3-Clause) and **deck.gl `9.0.35`** (MIT) locally with SRI SHA-384 hashes and strict `script-src 'self'` CSP over **OpenStreetMap / OpenFreeMap** (ODbL), supports `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, live corridor traffic & ML delay overlays (`/api/v1/traffic/corridors`, `/api/v1/traffic/state`), per-vehicle route/daily dwell analytics (`GET /api/v1/vehicle/stats`) with color-coded 3D stop halos & completed/remaining route paths, multi-line filters, saved-stop ETAs, and a `--public-readonly` mode for safe public exposure via Cloudflare Tunnel.
 - **Optional WhatsApp Alert Bridge:** Declarative CEL delay detector (`>= 40 min` with 30-minute SQL cooldown) and WhatsApp notification bridge configurable to your target recipient (`[Phone-here]`, disabled by default with `notify_whatsapp: false`).
 
 ---
@@ -27,15 +29,17 @@
 
 | Path | Bindu Level / Role | Description |
 | :--- | :--- | :--- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Architecture | Full technical dossier: Mermaid dataflow, BPR traffic graph, pure-Go GBDT ML & alert fusion, and API reference. |
 | [`docs/LIVE_ISO_AUDIT_REPORT.md`](./docs/LIVE_ISO_AUDIT_REPORT.md) | Conformance | Automated `bindu-studio iso audit` dossier (IEC 62443-4-1/4-2, ISO/IEC 25010, 42001, 27001, ISO 19111). |
-| [`poc_message_types.json`](./poc_message_types.json) | Level 0 — Schemas | Ephemeral `RawBusTelemetry` / `RawStopArrival` (`persist: false`) + bounded `BusVehicleTwin` (`count=100`), `BusStopArrival` (`count=40`), `BusVehicleTripStats` (`count=100`), `EMTSessionToken` (`persist: false`), `TransitAlertEvent`, `BatchIngestionRun`, `BusLineCatalog`. |
-| [`poc_cel_reactor_config.json`](./poc_cel_reactor_config.json) | Level 2 — CEL | Twin materializers (`madridbus-vehicle-twin-materializer`, `madridbus-arrival-twin-materializer`), 30-min SQL cooldown delay detector, and optional WhatsApp alert bridge. |
+| [`poc_message_types.json`](./poc_message_types.json) | Level 0 — Schemas | Ephemeral (`RawBusTelemetry`, `RawStopArrival`, `EMTSessionToken`, `TrafficSensorSnapshot`) + bounded (`BusVehicleTwin`, `BusStopArrival`, `BusVehicleTripStats`, `CorridorTrafficState`, `BusDelayPrediction`, `BusDelayAlert`, `TransitAlertEvent`, `BatchIngestionRun`, `BusLineCatalog`). |
+| [`poc_cel_reactor_config.json`](./poc_cel_reactor_config.json) | Level 2 — CEL | Twin materializers, 30-min SQL cooldown delay detector, traffic/ML delay alert reactors, and optional WhatsApp alert bridge. |
 | [`poc_rest_reactor_config.json`](./poc_rest_reactor_config.json) | Level 2 — REST | MobilityLabs OpenAPI v3 scheduled login (`cron: 0 */5 * * * *`, `secret('EMT_EMAIL')`/`secret('EMT_PASSWORD')`) & v2 stop arrivals reactor. |
 | [`poc_dashboards.json`](./poc_dashboards.json) | Level 2 — Console | 6 native Bindu Console dashboards (2D fleet map on `BusVehicleTwin`, live fleet, stop arrivals, vehicle route/daily dwell KPIs, batch runs, and alert audit). |
 | [`solution.json`](./solution.json) | Level 3 — Manifest | Declarative `MASSolutionSet` (`madrid-bus-twin-mas@1.2.0`). |
 | [`deploy_mas_solution.sh`](./deploy_mas_solution.sh) | Level 4 — Ops | Isolated `--dry-run` preflight sandbox + non-destructive `* merge --yes` deployment. |
 | [`bindu-madridbus-plugin/`](./bindu-madridbus-plugin) | Level 2 — Go BPR | Pure-Go stdlib + `bindunet/sdk` BPR plugin (Catastro 3D tiling, EMT GTFS catalog, GTFS-RT protobuf service alerts, 20s live twin ticker). |
-| [`tools/`](./tools) | BFF Gateway & Tests | Pure-Go stdlib `bindumqtt`, `twinstate`, `madridbus-gateway` (`127.0.0.1:8789`) with embedded 3D viewer, `--public-readonly` mode, systemd installer, and headless Chrome CDP E2E tests. |
+| [`bindu-traffic-graph-plugin/`](./bindu-traffic-graph-plugin) | Level 2 — Go BPR | Pure-Go stdlib + `bindunet/sdk` BPR plugin (Informo `pm.xml` + incidents BPR interpolation, EMT alert NLP fusion, 35-tree GBDT ML predictor & auto-retraining). |
+| [`tools/`](./tools) | BFF Gateway & CLI | Pure-Go stdlib `build-madrid-graph`, `bindumqtt`, `twinstate`, `trafficgraph`, `madridbus-gateway` (`127.0.0.1:8789`) with embedded 3D viewer, `--public-readonly` mode, systemd installer, and CDP E2E tests. |
 
 ---
 
@@ -46,12 +50,14 @@
 # Full offline Bindu preflight gate (isolated temp --base-dir sandbox)
 ./deploy_mas_solution.sh --dry-run
 
-# Go race tests (BPR plugin + BFF gateway)
+# Go race tests (both BPR plugins + BFF gateway)
 (cd bindu-madridbus-plugin && go test -race -count=1 ./...)
+(cd bindu-traffic-graph-plugin && go test -race -count=1 ./...)
 (cd tools && go test -race -count=1 ./pkg/... ./cmd/...)
 
 # Vulnerability & ISO conformance audits
 bindu-studio security audit --dir ./bindu-madridbus-plugin
+bindu-studio security audit --dir ./bindu-traffic-graph-plugin
 bindu-studio security audit --dir ./tools
 bindu-studio iso audit --base-dir .
 ```

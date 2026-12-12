@@ -21,3 +21,6 @@ credentials.json
 token.json
 solution.bundle.json
 owners.json
+
+# Editorial drafts (LinkedIn articles)
+LINKEDIN_ARTICLE*
