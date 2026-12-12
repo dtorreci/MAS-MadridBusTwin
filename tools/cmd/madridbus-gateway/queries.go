@@ -385,3 +385,159 @@ func asFloat(v any) float64 {
 		return 0
 	}
 }
+
+type CorridorEdgeState struct {
+	EdgeID           string  `json:"edge_id"`
+	CargaInterpolada float64 `json:"carga_interpolada"`
+	NivelServicioEst int     `json:"nivel_servicio_est"`
+	HasBusLane       bool    `json:"has_bus_lane"`
+	IncidentActive   bool    `json:"incident_active"`
+	T0Sec            float64 `json:"t0_sec"`
+	TEstSec          float64 `json:"t_est_sec"`
+	Confidence       float64 `json:"confidence"`
+}
+
+type BusDelayPredictionState struct {
+	LineID             string   `json:"line_id"`
+	LineLabel          string   `json:"line_label"`
+	Direction          string   `json:"direction"`
+	BusID              string   `json:"bus_id"`
+	CurrentEdgeID      string   `json:"current_edge_id"`
+	TargetStopID       string   `json:"target_stop_id"`
+	TargetStopName     string   `json:"target_stop_name"`
+	ScheduledETASec    int      `json:"scheduled_eta_sec"`
+	PredictedETASec    int      `json:"predicted_eta_sec"`
+	PredictedDelaySec  int      `json:"predicted_delay_sec"`
+	BottleneckEdges    []string `json:"bottleneck_edges"`
+	AffectedByIncident bool     `json:"affected_by_incident"`
+	BusLaneCoveragePct float64  `json:"bus_lane_coverage_pct"`
+	UpdatedAt          string   `json:"updated_at"`
+}
+
+type BusDelayAlertState struct {
+	AlertLevel         string `json:"alert_level"`
+	LineID             string `json:"line_id"`
+	BusID              string `json:"bus_id"`
+	TargetStopID       string `json:"target_stop_id"`
+	PredictedDelaySec  int    `json:"predicted_delay_sec"`
+	AffectedByIncident bool   `json:"affected_by_incident"`
+	Summary            string `json:"summary"`
+	UpdatedAt          string `json:"updated_at"`
+}
+
+func BuildLatestCorridorTrafficSQL() string {
+	return `SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.cycle_id'), '') AS cycle_id,
+  COALESCE(json_extract(raw_json, '$.fields.edges'), '[]') AS edges_json
+FROM v_messages
+WHERE "$type" = 'CorridorTrafficState'
+ORDER BY datetime("$when") DESC, "$when" DESC
+LIMIT 1`
+}
+
+func BuildLatestBusDelayPredictionsSQL() string {
+	return `SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+  COALESCE(json_extract(raw_json, '$.fields.line_label'), '') AS line_label,
+  COALESCE(json_extract(raw_json, '$.fields.direction'), '') AS direction,
+  COALESCE(json_extract(raw_json, '$.fields.bus_id'), '') AS bus_id,
+  COALESCE(json_extract(raw_json, '$.fields.current_edge_id'), '') AS current_edge_id,
+  COALESCE(json_extract(raw_json, '$.fields.target_stop_id'), '') AS target_stop_id,
+  COALESCE(json_extract(raw_json, '$.fields.target_stop_name'), '') AS target_stop_name,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.scheduled_eta_sec') AS INTEGER), 0) AS scheduled_eta_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_eta_sec') AS INTEGER), 0) AS predicted_eta_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), 0) AS predicted_delay_sec,
+  COALESCE(json_extract(raw_json, '$.fields.bottleneck_edges'), '[]') AS bottleneck_edges_json,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.affected_by_incident') AS INTEGER), 0) AS affected_by_incident,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.bus_lane_coverage_pct') AS REAL), 0.0) AS bus_lane_coverage_pct
+FROM v_messages
+WHERE "$type" = 'BusDelayPrediction'
+  AND datetime("$when") >= datetime('now', '-30 minutes')
+ORDER BY datetime("$when") DESC, predicted_delay_sec DESC
+LIMIT 40`
+}
+
+func BuildLatestBusDelayAlertsSQL() string {
+	return `SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.alert_level'), '') AS alert_level,
+  COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+  COALESCE(json_extract(raw_json, '$.fields.bus_id'), '') AS bus_id,
+  COALESCE(json_extract(raw_json, '$.fields.target_stop_id'), '') AS target_stop_id,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), 0) AS predicted_delay_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.affected_by_incident') AS INTEGER), 0) AS affected_by_incident,
+  COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS summary
+FROM v_messages
+WHERE "$type" = 'BusDelayAlert'
+  AND datetime("$when") >= datetime('now', '-60 minutes')
+ORDER BY datetime("$when") DESC
+LIMIT 20`
+}
+
+func decodeCorridorTrafficRows(rows []map[string]any) (cycleID, updatedAt string, edges []CorridorEdgeState) {
+	if len(rows) == 0 {
+		return "", "", nil
+	}
+	r := rows[0]
+	cycleID = asString(r["cycle_id"])
+	updatedAt = asString(r["updated_at"])
+	rawEdges := asString(r["edges_json"])
+	if rawEdges != "" {
+		_ = json.Unmarshal([]byte(rawEdges), &edges)
+	}
+	return cycleID, updatedAt, edges
+}
+
+func decodeBusDelayPredictionRows(rows []map[string]any) []BusDelayPredictionState {
+	out := make([]BusDelayPredictionState, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		busID := asString(r["bus_id"])
+		lineID := asString(r["line_id"])
+		key := busID + "|" + lineID
+		if busID == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		var bn []string
+		if rawBN := asString(r["bottleneck_edges_json"]); rawBN != "" {
+			_ = json.Unmarshal([]byte(rawBN), &bn)
+		}
+		out = append(out, BusDelayPredictionState{
+			LineID:             lineID,
+			LineLabel:          asString(r["line_label"]),
+			Direction:          asString(r["direction"]),
+			BusID:              busID,
+			CurrentEdgeID:      asString(r["current_edge_id"]),
+			TargetStopID:       asString(r["target_stop_id"]),
+			TargetStopName:     asString(r["target_stop_name"]),
+			ScheduledETASec:    asInt(r["scheduled_eta_sec"]),
+			PredictedETASec:    asInt(r["predicted_eta_sec"]),
+			PredictedDelaySec:  asInt(r["predicted_delay_sec"]),
+			BottleneckEdges:    bn,
+			AffectedByIncident: asInt(r["affected_by_incident"]) != 0,
+			BusLaneCoveragePct: asFloat(r["bus_lane_coverage_pct"]),
+			UpdatedAt:          asString(r["updated_at"]),
+		})
+	}
+	return out
+}
+
+func decodeBusDelayAlertRows(rows []map[string]any) []BusDelayAlertState {
+	out := make([]BusDelayAlertState, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, BusDelayAlertState{
+			AlertLevel:         asString(r["alert_level"]),
+			LineID:             asString(r["line_id"]),
+			BusID:              asString(r["bus_id"]),
+			TargetStopID:       asString(r["target_stop_id"]),
+			PredictedDelaySec:  asInt(r["predicted_delay_sec"]),
+			AffectedByIncident: asInt(r["affected_by_incident"]) != 0,
+			Summary:            asString(r["summary"]),
+			UpdatedAt:          asString(r["updated_at"]),
+		})
+	}
+	return out
+}

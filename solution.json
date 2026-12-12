@@ -28,13 +28,20 @@
         "TransitAlertEvent@1.0.0",
         "SendWhatsAppRequest@1.0.0",
         "SendWhatsAppResult@1.0.0",
-        "SystemCronJob@1.0.0"
+        "SystemCronJob@1.0.0",
+        "TrafficPollTrigger@1.0.0",
+        "TrafficSensorSnapshot@1.0.0",
+        "CorridorTrafficState@1.0.0",
+        "BusDelayPrediction@1.0.0",
+        "BusDelayAlert@1.0.0"
       ],
       "cel_reactors": [
         "madridbus-vehicle-twin-materializer",
         "madridbus-arrival-twin-materializer",
         "madridbus-delay-alert-detector",
-        "madridbus-whatsapp-alert-bridge"
+        "madridbus-whatsapp-alert-bridge",
+        "madridbus-traffic-delay-alert",
+        "madridbus-traffic-semantic-trigger"
       ],
       "rest_reactors": [
         "madridbus-emt-login",
@@ -42,7 +49,8 @@
       ],
       "semantic_ai_reactors": [],
       "plugins": [
-        "bindu-madridbus-plugin@1.0.0"
+        "bindu-madridbus-plugin@1.0.0",
+        "bindu-traffic-graph-plugin@1.0.0"
       ],
       "media_storage_providers": [],
       "access_users": [

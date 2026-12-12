@@ -1,0 +1,24 @@
+{
+  "id": "bindu-traffic-graph-plugin",
+  "name": "MAS-MadridBusTwin — Madrid Traffic Graph & BPR Bus Delay Plugin",
+  "version": "1.0.0",
+  "runtime": "bpr",
+  "in": [
+    "TrafficPollTrigger"
+  ],
+  "out": [
+    "TrafficSensorSnapshot",
+    "CorridorTrafficState",
+    "BusDelayPrediction"
+  ],
+  "capabilities": [
+    "timer:cron",
+    "error:event"
+  ],
+  "schedules": [
+    {
+      "cron": "0 */5 * * * *",
+      "trigger": "traffic-poll-tick"
+    }
+  ]
+}

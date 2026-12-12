@@ -40,7 +40,7 @@ const viewerHTML = `<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
@@ -60,6 +60,7 @@ const viewerHTML = `<!doctype html>
   <div class="controls">
     <button id="btn-follow-bus" data-action="follow-bus" data-i18n="follow_btn"></button>
     <button id="btn-overview" class="sec" data-i18n="overview_btn"></button>
+    <button id="btn-traffic-layer" class="sec" data-i18n="traffic_btn"></button>
     <select id="langSel" aria-label="Language">
       <option value="es">ES</option>
       <option value="en">EN</option>
@@ -68,7 +69,7 @@ const viewerHTML = `<!doctype html>
 </header>
 
 <aside class="sidebar-left">
-  <section class="panel" style="flex:0 0 auto">
+  <section class="panel mobile-active" data-mobile-tab="bus" style="flex:0 0 auto">
     <div class="panel-hdr">
       <h2 data-i18n="followed_bus_hdr"></h2>
       <span id="busDwellBadge" class="badge">--</span>
@@ -78,7 +79,7 @@ const viewerHTML = `<!doctype html>
     </div>
   </section>
 
-  <section class="panel" style="flex:1 1 auto">
+  <section class="panel" data-mobile-tab="lines" style="flex:1 1 auto">
     <div class="panel-hdr">
       <h2 data-i18n="lines_hdr"></h2>
       <span id="linesCountBadge" class="badge">0</span>
@@ -94,7 +95,7 @@ const viewerHTML = `<!doctype html>
 </aside>
 
 <aside class="sidebar-right">
-  <section class="panel" style="flex:1 1 auto">
+  <section class="panel" data-mobile-tab="stops" style="flex:1 1 auto">
     <div class="panel-hdr">
       <h2 data-i18n="saved_stops_hdr"></h2>
       <span id="savedCountBadge" class="badge b-acc">0</span>
@@ -104,7 +105,7 @@ const viewerHTML = `<!doctype html>
     <div id="savedStopsList" class="scroll" style="margin-top:8px"></div>
   </section>
 
-  <section class="panel" style="flex:0 0 auto;max-height:230px">
+  <section class="panel" data-mobile-tab="alerts" style="flex:0 0 auto;max-height:230px">
     <div class="panel-hdr">
       <h2 data-i18n="alerts_hdr"></h2>
       <span class="badge b-warn">[Phone-here]</span>
@@ -118,6 +119,14 @@ const viewerHTML = `<!doctype html>
 </aside>
 
 <div class="attrib">© OpenStreetMap contributors · OpenFreeMap · D. G. del Catastro (28900-MADRID) · EMT Madrid</div>
+
+<nav id="mobileTabs" class="mobile-tabs" aria-label="Paneles">
+  <button type="button" class="mobile-tab-btn active" data-tab-target="bus" data-i18n="tab_bus"></button>
+  <button type="button" class="mobile-tab-btn" data-tab-target="lines" data-i18n="tab_lines"></button>
+  <button type="button" class="mobile-tab-btn" data-tab-target="stops" data-i18n="tab_stops"></button>
+  <button type="button" class="mobile-tab-btn" data-tab-target="alerts" data-i18n="tab_alerts"></button>
+  <button type="button" id="mobileSheetToggle" class="mobile-tab-btn sec" data-i18n="sheet_hide"></button>
+</nav>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>

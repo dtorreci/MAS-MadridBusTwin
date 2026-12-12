@@ -23,9 +23,12 @@ type mockBinduBackend struct {
 	arrivalRows   []map[string]any
 	alertRows     []map[string]any
 	batchRows     []map[string]any
-	waRows        []map[string]any
-	tripStatsRows []map[string]any
-	publishedEnv  []map[string]any
+	waRows         []map[string]any
+	tripStatsRows  []map[string]any
+	corridorRows   []map[string]any
+	delayPredRows  []map[string]any
+	delayAlertRows []map[string]any
+	publishedEnv   []map[string]any
 }
 
 func (m *mockBinduBackend) PublishBatch(envelopes []map[string]any) (int, error) {
@@ -52,6 +55,12 @@ func (m *mockBinduBackend) QuerySQL(sql string) ([]map[string]any, error) {
 		return m.waRows, nil
 	case strings.Contains(sql, "'BusVehicleTripStats'"):
 		return m.tripStatsRows, nil
+	case strings.Contains(sql, "'CorridorTrafficState'"):
+		return m.corridorRows, nil
+	case strings.Contains(sql, "'BusDelayPrediction'"):
+		return m.delayPredRows, nil
+	case strings.Contains(sql, "'BusDelayAlert'"):
+		return m.delayAlertRows, nil
 	default:
 		return nil, nil
 	}
@@ -446,5 +455,98 @@ func TestVehicleStatsEndpoint(t *testing.T) {
 	}
 	if len(res.PastRoutes) != 1 {
 		t.Fatalf("expected 1 past route, got %+v", res.PastRoutes)
+	}
+}
+
+func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
+	backend := &mockBinduBackend{
+		corridorRows: []map[string]any{
+			{
+				"updated_at": "2026-12-12T12:35:01Z",
+				"cycle_id":   "20261212-1235",
+				"edges_json": `[{"edge_id":"osm_1_fwd","carga_interpolada":72.5,"nivel_servicio_est":2,"has_bus_lane":true,"incident_active":false,"t0_sec":18.0,"t_est_sec":21.2,"confidence":0.88}]`,
+			},
+		},
+		delayPredRows: []map[string]any{
+			{
+				"updated_at":            "2026-12-12T12:35:01Z",
+				"line_id":               "027",
+				"line_label":            "27",
+				"direction":             "outbound",
+				"bus_id":                "EMT-4512",
+				"current_edge_id":       "osm_1_fwd",
+				"target_stop_id":        "STOP-2841",
+				"target_stop_name":      "Cibeles",
+				"scheduled_eta_sec":     420,
+				"predicted_eta_sec":     695,
+				"predicted_delay_sec":   275,
+				"bottleneck_edges_json": `["osm_1_fwd"]`,
+				"affected_by_incident":  1,
+				"bus_lane_coverage_pct": 0.40,
+			},
+		},
+		delayAlertRows: []map[string]any{
+			{
+				"updated_at":           "2026-12-12T12:35:01Z",
+				"alert_level":          "OPERATIONAL_DELAY",
+				"line_id":              "027",
+				"bus_id":               "EMT-4512",
+				"target_stop_id":       "STOP-2841",
+				"predicted_delay_sec":  320,
+				"affected_by_incident": 0,
+				"summary":              "Retraso BPR estimado >= 5 min",
+			},
+		},
+	}
+	gw := newTestGateway(t, backend)
+	trafficDir := filepath.Join(gw.Artifacts.Dir(), "traffic")
+	if err := os.MkdirAll(trafficDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	geojson := `{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"edge_id":"osm_1_fwd","has_bus_lane":true,"highway":"primary"},"geometry":{"type":"LineString","coordinates":[[-3.693,40.418],[-3.692,40.419]]}}]}`
+	if err := os.WriteFile(filepath.Join(trafficDir, "madrid_bus_corridors.geojson"), []byte(geojson), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := gw.Handler()
+
+	// 1. Static corridors GeoJSON
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/traffic/corridors", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/traffic/corridors = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "osm_1_fwd") {
+		t.Fatalf("expected osm_1_fwd in corridors geojson, got %s", rec.Body.String())
+	}
+
+	// 2. Live traffic & BPR delay state
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/traffic/state", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/traffic/state = %d", rec.Code)
+	}
+	var st struct {
+		OK          bool                      `json:"ok"`
+		BinduSQLOK  bool                      `json:"bindu_sql_ok"`
+		CycleID     string                    `json:"cycle_id"`
+		Edges       []CorridorEdgeState       `json:"edges"`
+		Predictions []BusDelayPredictionState `json:"predictions"`
+		Alerts      []BusDelayAlertState      `json:"alerts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.OK || !st.BinduSQLOK || st.CycleID != "20261212-1235" {
+		t.Fatalf("unexpected traffic state header: %+v", st)
+	}
+	if len(st.Edges) != 1 || st.Edges[0].EdgeID != "osm_1_fwd" || st.Edges[0].CargaInterpolada != 72.5 {
+		t.Fatalf("unexpected traffic edges: %+v", st.Edges)
+	}
+	if len(st.Predictions) != 1 || st.Predictions[0].PredictedDelaySec != 275 {
+		t.Fatalf("unexpected delay predictions: %+v", st.Predictions)
+	}
+	if len(st.Alerts) != 1 || st.Alerts[0].AlertLevel != "OPERATIONAL_DELAY" {
+		t.Fatalf("unexpected delay alerts: %+v", st.Alerts)
 	}
 }

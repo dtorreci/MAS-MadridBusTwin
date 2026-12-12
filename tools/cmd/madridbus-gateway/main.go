@@ -19,6 +19,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,8 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/twin/state", g.handleTwinState)
 	mux.HandleFunc("/api/v1/vehicle/stats", g.handleVehicleStats)
 	mux.HandleFunc("/api/v1/stops/saved", g.handleSavedStops)
+	mux.HandleFunc("/api/v1/traffic/corridors", g.handleTrafficCorridors)
+	mux.HandleFunc("/api/v1/traffic/state", g.handleTrafficState)
 	mux.HandleFunc("/api/v1/alerts/test-whatsapp", g.handleTestWhatsApp)
 	mux.Handle("/static/", staticFileHandler())
 	mux.HandleFunc("/favicon.ico", g.handleFavicon)
@@ -547,6 +550,73 @@ func (g *GatewayServer) handleTestWhatsApp(w http.ResponseWriter, r *http.Reques
 		"notify_whatsapp":  true,
 		"locked_recipient": LockedWhatsAppRecipient,
 		"producer":         env["$producer"],
+	})
+}
+
+func (g *GatewayServer) handleTrafficCorridors(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	p := filepath.Join(g.Artifacts.Dir(), "traffic", "madrid_bus_corridors.geojson")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/geo+json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"type":"FeatureCollection","features":[]}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/geo+json; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	var (
+		binduSQLOK  bool
+		cycleID     string
+		updatedAt   string
+		edges       []CorridorEdgeState
+		predictions []BusDelayPredictionState
+		alerts      []BusDelayAlertState
+	)
+	if g.Backend != nil {
+		if rows, err := g.Backend.QuerySQL(BuildLatestCorridorTrafficSQL()); err == nil {
+			binduSQLOK = true
+			cycleID, updatedAt, edges = decodeCorridorTrafficRows(rows)
+		}
+		if rows, err := g.Backend.QuerySQL(BuildLatestBusDelayPredictionsSQL()); err == nil {
+			binduSQLOK = true
+			predictions = decodeBusDelayPredictionRows(rows)
+		}
+		if rows, err := g.Backend.QuerySQL(BuildLatestBusDelayAlertsSQL()); err == nil {
+			binduSQLOK = true
+			alerts = decodeBusDelayAlertRows(rows)
+		}
+	}
+	if edges == nil {
+		edges = []CorridorEdgeState{}
+	}
+	if predictions == nil {
+		predictions = []BusDelayPredictionState{}
+	}
+	if alerts == nil {
+		alerts = []BusDelayAlertState{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"bindu_sql_ok": binduSQLOK,
+		"cycle_id":     cycleID,
+		"updated_at":   updatedAt,
+		"edges":        edges,
+		"predictions":  predictions,
+		"alerts":       alerts,
 	})
 }
 

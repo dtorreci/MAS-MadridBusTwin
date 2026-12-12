@@ -90,6 +90,52 @@
           "epc_hex": "string(payload.line_id) + ':' + (has(payload.stop_id) ? string(payload.stop_id) : '') + ':' + string(payload.alert_type)",
           "timestamp": "has(payload.created_at) && string(payload.created_at) != '' ? string(payload.created_at) : now()"
         }
+      },
+      {
+        "reactor_id": "madridbus-traffic-delay-alert",
+        "input_message_type": "BusDelayPrediction",
+        "cron": "",
+        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 300 && has(payload.bus_lane_coverage_pct) && double(payload.bus_lane_coverage_pct) < 0.5",
+        "context_query": "",
+        "output_message_type": "BusDelayAlert",
+        "transformation_expression": {
+          "$producer": "string(payload.bus_id) + ':' + string(payload.target_stop_id)",
+          "alert_id": "'bpr-delay-' + string(payload.line_id) + '-' + string(payload.target_stop_id) + '-' + now()",
+          "line_id": "string(payload.line_id)",
+          "line_label": "has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)",
+          "bus_id": "string(payload.bus_id)",
+          "target_stop_id": "string(payload.target_stop_id)",
+          "predicted_delay_sec": "int(payload.predicted_delay_sec)",
+          "bus_lane_coverage_pct": "double(payload.bus_lane_coverage_pct)",
+          "affected_by_incident": "has(payload.affected_by_incident) ? bool(payload.affected_by_incident) : false",
+          "severity": "int(payload.predicted_delay_sec) >= 480 ? 'CRITICAL' : 'WARNING'",
+          "requires_semantic_ai": "int(payload.predicted_delay_sec) >= 480 && has(payload.affected_by_incident) && bool(payload.affected_by_incident)",
+          "summary": "'Line ' + (has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)) + ' predicted delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min toward stop ' + string(payload.target_stop_id)",
+          "created_at": "now()"
+        }
+      },
+      {
+        "reactor_id": "madridbus-traffic-semantic-trigger",
+        "input_message_type": "BusDelayPrediction",
+        "cron": "",
+        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 480 && has(payload.affected_by_incident) && bool(payload.affected_by_incident)",
+        "context_query": "",
+        "output_message_type": "BusDelayAlert",
+        "transformation_expression": {
+          "$producer": "'semantic-wake:' + string(payload.bus_id)",
+          "alert_id": "'bpr-incident-' + string(payload.line_id) + '-' + string(payload.target_stop_id) + '-' + now()",
+          "line_id": "string(payload.line_id)",
+          "line_label": "has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)",
+          "bus_id": "string(payload.bus_id)",
+          "target_stop_id": "string(payload.target_stop_id)",
+          "predicted_delay_sec": "int(payload.predicted_delay_sec)",
+          "bus_lane_coverage_pct": "has(payload.bus_lane_coverage_pct) ? double(payload.bus_lane_coverage_pct) : 0.0",
+          "affected_by_incident": "true",
+          "severity": "'CRITICAL'",
+          "requires_semantic_ai": "true",
+          "summary": "'Severe incident-linked delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min on Line ' + string(payload.line_id) + ' (semantic correlation eligible)'",
+          "created_at": "now()"
+        }
       }
     ]
   }

@@ -2,6 +2,7 @@ const I18N = {
   es: {
     follow_btn: 'Seguir Bus',
     overview_btn: 'Vista Madrid',
+    traffic_btn: 'Tráfico BPR',
     followed_bus_hdr: 'Telemetría Bus 3D',
     no_bus_selected: 'Haz clic en un bus 3D o pulsa "Seguir Bus".',
     lines_hdr: 'Líneas EMT Madrid',
@@ -43,11 +44,18 @@ const I18N = {
     analytics_no_past: 'Sin rutas cerradas todavía hoy',
     analytics_live_badge: 'MEDIDO EN VIVO (EMT)',
     analytics_gtfs_badge: 'ESTIMADO HORARIO (GTFS)',
-    analytics_loading: 'Cargando analítica de ruta...'
+    analytics_loading: 'Cargando analítica de ruta...',
+    tab_bus: 'Bus',
+    tab_lines: 'Líneas',
+    tab_stops: 'Paradas',
+    tab_alerts: 'Alertas',
+    sheet_hide: 'Mapa',
+    sheet_show: 'Panel'
   },
   en: {
     follow_btn: 'Follow Bus',
     overview_btn: 'Madrid Overview',
+    traffic_btn: 'BPR Traffic',
     followed_bus_hdr: '3D Bus Telemetry',
     no_bus_selected: 'Click a 3D bus or press "Follow Bus".',
     lines_hdr: 'EMT Madrid Lines',
@@ -89,7 +97,13 @@ const I18N = {
     analytics_no_past: 'No completed trips yet today',
     analytics_live_badge: 'LIVE MEASURED (EMT)',
     analytics_gtfs_badge: 'GTFS SCHEDULE EST.',
-    analytics_loading: 'Loading route analytics...'
+    analytics_loading: 'Loading route analytics...',
+    tab_bus: 'Bus',
+    tab_lines: 'Lines',
+    tab_stops: 'Stops',
+    tab_alerts: 'Alerts',
+    sheet_hide: 'Map',
+    sheet_show: 'Panel'
   }
 };
 
@@ -115,6 +129,11 @@ const state = {
   vehicles: [],
   arrivals: [],
   alerts: [],
+  trafficCorridors: [],
+  trafficEdgeState: {},
+  trafficPredictions: [],
+  trafficAlerts: [],
+  showTrafficLayer: true,
   savedStops: [],
   buildings: { type: 'FeatureCollection', features: [] },
   telemetryMode: 'GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS',
@@ -359,6 +378,35 @@ function renderDeckLayers() {
     const visibleStops = state.stops.slice(0, 1200);
 
     const layers = [
+      new deck.PathLayer({
+        id: 'osm-traffic-corridors',
+        data: state.showTrafficLayer ? state.trafficCorridors : [],
+        widthUnits: 'pixels',
+        getPath: d => d.path,
+        getColor: d => {
+          const st = state.trafficEdgeState[d.edge_id];
+          if (st) {
+            if (st.incident_active) return [220, 38, 38, 255];
+            const c = Number(st.carga_interpolada) || 0;
+            if (c >= 75) return [239, 68, 68, 245];
+            if (c >= 50) return [245, 158, 11, 235];
+            if (c >= 25) return [234, 179, 8, 220];
+            return d.has_bus_lane ? [16, 185, 129, 200] : [34, 197, 94, 170];
+          }
+          return d.has_bus_lane ? [16, 185, 129, 155] : [100, 116, 139, 95];
+        },
+        getWidth: d => {
+          const st = state.trafficEdgeState[d.edge_id];
+          if (st && (st.incident_active || Number(st.carga_interpolada) >= 50)) return 6.5;
+          if (st && Number(st.carga_interpolada) >= 25) return 4.5;
+          return d.has_bus_lane ? 3.5 : 2.2;
+        },
+        widthMinPixels: 2,
+        updateTriggers: {
+          getColor: [state.trafficEdgeState, state.showTrafficLayer],
+          getWidth: [state.trafficEdgeState, state.showTrafficLayer]
+        }
+      }),
       new deck.PathLayer({
         id: 'emt-routes',
         data: shapeEntries,
@@ -632,6 +680,9 @@ function followVehicle(vehicleId) {
   renderFollowedBusCard();
   renderDeckLayers();
   fetchFollowedVehicleStats(true);
+  if (isMobileViewport()) {
+    setMobileTab('bus', true);
+  }
   return true;
 }
 
@@ -740,6 +791,9 @@ function flyToStop(stopId) {
   const target = saved || catalog;
   if (!target) return false;
   flyToStopObj(target);
+  if (isMobileViewport()) {
+    setMobileSheetCollapsed(true);
+  }
   return true;
 }
 
@@ -1026,16 +1080,80 @@ function renderSavedStops() {
 function renderAlerts() {
   const box = document.getElementById('alertsList');
   if (!box) return;
-  if (!state.alerts.length) {
-    box.innerHTML = '<div style="color:var(--dim);font-size:11px">' + t('no_alerts') + '</div>';
-    return;
-  }
-  box.innerHTML = state.alerts.slice(0, 12).map(al =>
+  const bprItems = (state.trafficAlerts || []).slice(0, 6).map(al =>
+    '<div class="alert-item">' +
+      '<b>[BPR ' + esc(al.alert_level || 'DELAY') + '] L' + esc(al.line_id || '') + '</b> · +' + Math.round((Number(al.predicted_delay_sec) || 0) / 60) + ' min' +
+      '<div style="color:var(--dim)">' + esc(al.summary || (al.bus_id + ' -> ' + al.target_stop_id)) + '</div>' +
+    '</div>'
+  );
+  const predItems = (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).map(p =>
+    '<div class="alert-item">' +
+      '<b>[BPR ETA] L' + esc(p.line_label || p.line_id || '') + '</b> · ' + esc(p.target_stop_name || p.target_stop_id || '') + ' (+' + Math.round(Number(p.predicted_delay_sec) / 60) + 'm)' +
+      '<div style="color:var(--dim)">Bus ' + esc(p.bus_id || '') + ' · Carril bus ' + Math.round((Number(p.bus_lane_coverage_pct) || 0) * 100) + '%</div>' +
+    '</div>'
+  );
+  const emtItems = (state.alerts || []).slice(0, 8).map(al =>
     '<div class="alert-item">' +
       '<b>[' + esc(al.severity || 'INFO') + '] ' + esc(al.line_id || '') + '</b> · ' + esc(al.title || al.alert_type || '') +
       '<div style="color:var(--dim)">' + esc(al.description || '') + '</div>' +
     '</div>'
-  ).join('');
+  );
+  const combined = bprItems.concat(predItems, emtItems);
+  if (!combined.length) {
+    box.innerHTML = '<div style="color:var(--dim);font-size:11px">' + t('no_alerts') + '</div>';
+    return;
+  }
+  box.innerHTML = combined.join('');
+}
+
+async function fetchTrafficCorridors() {
+  try {
+    const res = await fetch('/api/v1/traffic/corridors');
+    if (!res.ok) return;
+    const fc = await res.json();
+    if (!fc || !Array.isArray(fc.features)) return;
+    state.trafficCorridors = fc.features
+      .filter(f => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length >= 2)
+      .map(f => ({
+        edge_id: (f.properties && f.properties.edge_id) || '',
+        has_bus_lane: Boolean(f.properties && f.properties.has_bus_lane),
+        highway: (f.properties && f.properties.highway) || '',
+        path: f.geometry.coordinates
+      }));
+    renderDeckLayers();
+  } catch (_) {}
+}
+
+async function fetchTrafficState() {
+  try {
+    const res = await fetch('/api/v1/traffic/state');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.ok) return;
+    const edgeMap = {};
+    if (Array.isArray(data.edges)) {
+      for (const e of data.edges) {
+        if (e && e.edge_id) edgeMap[e.edge_id] = e;
+      }
+    }
+    state.trafficEdgeState = edgeMap;
+    state.trafficPredictions = Array.isArray(data.predictions) ? data.predictions : [];
+    state.trafficAlerts = Array.isArray(data.alerts) ? data.alerts : [];
+    const btn = document.getElementById('btn-traffic-layer');
+    if (btn) {
+      const n = Object.keys(edgeMap).length;
+      btn.textContent = t('traffic_btn') + (n > 0 ? ' (' + n + ')' : '');
+    }
+    renderDeckLayers();
+    renderAlerts();
+  } catch (_) {}
+}
+
+function toggleTrafficLayer() {
+  state.showTrafficLayer = !state.showTrafficLayer;
+  const btn = document.getElementById('btn-traffic-layer');
+  if (btn) btn.className = state.showTrafficLayer ? '' : 'sec';
+  renderDeckLayers();
 }
 
 async function sendTestWhatsApp() {
@@ -1145,10 +1263,37 @@ window.__MADRID_TWIN_DEBUG__ = {
   get map() { return map; }
 };
 
+function isMobileViewport() {
+  return window.innerWidth <= 768;
+}
+
+function setMobileSheetCollapsed(collapsed) {
+  document.body.classList.toggle('mobile-sheet-collapsed', !!collapsed);
+  const toggleBtn = document.getElementById('mobileSheetToggle');
+  if (toggleBtn) {
+    const key = collapsed ? 'sheet_show' : 'sheet_hide';
+    toggleBtn.setAttribute('data-i18n', key);
+    toggleBtn.textContent = t(key);
+  }
+}
+
+function setMobileTab(tabName, expandSheet = true) {
+  document.querySelectorAll('.panel[data-mobile-tab]').forEach(panel => {
+    panel.classList.toggle('mobile-active', panel.getAttribute('data-mobile-tab') === tabName);
+  });
+  document.querySelectorAll('.mobile-tab-btn[data-tab-target]').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-tab-target') === tabName);
+  });
+  if (expandSheet) {
+    setMobileSheetCollapsed(false);
+  }
+}
+
 function bindUIEvents() {
   const byId = (id) => document.getElementById(id);
   byId('btn-follow-bus')?.addEventListener('click', () => followSelectedOrFirst());
   byId('btn-overview')?.addEventListener('click', () => resetMadridOverview());
+  byId('btn-traffic-layer')?.addEventListener('click', () => toggleTrafficLayer());
   byId('langSel')?.addEventListener('change', (e) => setLang(e.target.value));
   byId('line-filter')?.addEventListener('input', () => renderLinesList());
   byId('chipAll')?.addEventListener('click', () => clearLineFilter());
@@ -1174,6 +1319,22 @@ function bindUIEvents() {
     const saveBtn = e.target.closest('button[data-action="toggle-save-stop"]');
     if (saveBtn) toggleSaveStop(saveBtn.getAttribute('data-stop-id'));
   });
+  byId('mobileTabs')?.addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('button[data-tab-target]');
+    if (tabBtn) {
+      const target = tabBtn.getAttribute('data-tab-target');
+      const isAlreadyActive = tabBtn.classList.contains('active') && !document.body.classList.contains('mobile-sheet-collapsed');
+      if (isAlreadyActive) {
+        setMobileSheetCollapsed(true);
+      } else {
+        setMobileTab(target, true);
+      }
+      return;
+    }
+    if (e.target.closest('#mobileSheetToggle')) {
+      setMobileSheetCollapsed(!document.body.classList.contains('mobile-sheet-collapsed'));
+    }
+  });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1181,8 +1342,11 @@ document.addEventListener('DOMContentLoaded', () => {
   setLang('es');
   initMap();
   fetchNetwork();
+  fetchTrafficCorridors();
+  fetchTrafficState();
   fetchSavedStops().then(() => fetchTwinState());
   fetchBuildingsForViewport();
   setInterval(fetchTwinState, 5000);
+  setInterval(fetchTrafficState, 15000);
   setInterval(stepClientInterpolation, 500);
 });

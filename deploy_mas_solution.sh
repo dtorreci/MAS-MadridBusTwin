@@ -59,7 +59,7 @@ cat > "${SANDBOX_DIR}/runtime/config/mesh.json" <<'EOF'
     "id": "root",
     "connectivity_kind": "gateway",
     "platform": { "os": "linux", "arch": "amd64" },
-    "plugins": ["bindu-madridbus-plugin"],
+    "plugins": ["bindu-madridbus-plugin", "bindu-traffic-graph-plugin"],
     "bindu": { "channels": { "ws_integration": { "bind": "127.0.0.1:9444" } } }
   }
 }
@@ -179,6 +179,24 @@ WA_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
 echo "${WA_OUT}" | grep -q '"filter_passed": true'
 echo "${WA_OUT}" | grep -Fq '"[Phone-here]"'
 
+TRAFFIC_DELAY_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
+  --base-dir "${SANDBOX_DIR}" \
+  --file "${SCRIPT_DIR}/poc_cel_reactor_config.json" \
+  --message-types "${SANDBOX_TYPES}" \
+  --reactor-id madridbus-traffic-delay-alert \
+  --payload '{"line_id":"27","line_label":"27","direction":"outbound","bus_id":"EMT-CORRIDOR-27-0","current_edge_id":"gtfs_edge_10_fwd","target_stop_id":"2841","scheduled_eta_sec":420,"predicted_eta_sec":780,"predicted_delay_sec":360,"affected_by_incident":false,"bus_lane_coverage_pct":0.35}' \
+  --json)"
+echo "${TRAFFIC_DELAY_OUT}" | grep -q '"filter_passed": true'
+
+TRAFFIC_SEM_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
+  --base-dir "${SANDBOX_DIR}" \
+  --file "${SCRIPT_DIR}/poc_cel_reactor_config.json" \
+  --message-types "${SANDBOX_TYPES}" \
+  --reactor-id madridbus-traffic-semantic-trigger \
+  --payload '{"line_id":"27","line_label":"27","direction":"outbound","bus_id":"EMT-CORRIDOR-27-0","current_edge_id":"gtfs_edge_10_fwd","target_stop_id":"2841","scheduled_eta_sec":420,"predicted_eta_sec":960,"predicted_delay_sec":540,"affected_by_incident":true,"bus_lane_coverage_pct":0.40}' \
+  --json)"
+echo "${TRAFFIC_SEM_OUT}" | grep -q '"filter_passed": true'
+
 echo "  • 0d. Validating Level 2 REST Reactors (poc_rest_reactor_config.json)..."
 "${STUDIO_BIN}" rest-reactor validate \
   --base-dir "${SANDBOX_DIR}" \
@@ -206,6 +224,24 @@ if [[ -f "${PLUGIN_DIR}/plugin.json" && -f "${PLUGIN_DIR}/main.go" ]]; then
     --out "${PLUGIN_BUNDLE}" >/dev/null
   tar -xzf "${PLUGIN_BUNDLE}" -C "${SANDBOX_DIR}/runtime/plugins" 2>/dev/null || true
   cp "${PLUGIN_BUNDLE}" "${SANDBOX_DIR}/runtime/staging/" 2>/dev/null || true
+
+  TRAFFIC_PLUGIN_DIR="${SCRIPT_DIR}/bindu-traffic-graph-plugin"
+  if [[ -f "${TRAFFIC_PLUGIN_DIR}/plugin.json" && -f "${TRAFFIC_PLUGIN_DIR}/main.go" ]]; then
+    echo "  • 0f-2. Validating Go BPR Traffic Plugin (bindu-traffic-graph-plugin --strict)..."
+    "${STUDIO_BIN}" plugin doctor \
+      --base-dir "${SANDBOX_DIR}" \
+      --source "${TRAFFIC_PLUGIN_DIR}" \
+      --config "${SANDBOX_TYPES}" \
+      --strict
+    TRAFFIC_BUNDLE="${SANDBOX_DIR}/bindu-traffic-graph-plugin.tar.gz"
+    "${STUDIO_BIN}" plugin certify \
+      --base-dir "${SANDBOX_DIR}" \
+      --config "${SANDBOX_TYPES}" \
+      --source "${TRAFFIC_PLUGIN_DIR}" \
+      --out "${TRAFFIC_BUNDLE}" >/dev/null
+    tar -xzf "${TRAFFIC_BUNDLE}" -C "${SANDBOX_DIR}/runtime/plugins" 2>/dev/null || true
+    cp "${TRAFFIC_BUNDLE}" "${SANDBOX_DIR}/runtime/staging/" 2>/dev/null || true
+  fi
 
   echo "  • 0g. Validating Level 3 Solution Manifest (solution.json --strict)..."
   "${STUDIO_BIN}" solution validate \
@@ -277,6 +313,11 @@ if [[ ! -f "${PLUGIN_DIR}/plugin.json" || ! -f "${PLUGIN_DIR}/main.go" ]]; then
 fi
 "${STUDIO_BIN}" plugin certify --source "${PLUGIN_DIR}" --out "${SCRIPT_DIR}/bindu-madridbus-plugin-1.0.0.tar.gz"
 "${STUDIO_BIN}" plugin apply --bundle "${SCRIPT_DIR}/bindu-madridbus-plugin-1.0.0.tar.gz" --target root "${AUTH_FLAGS[@]}"
+wait_bindu_ready
+
+TRAFFIC_PLUGIN_DIR="${SCRIPT_DIR}/bindu-traffic-graph-plugin"
+"${STUDIO_BIN}" plugin certify --source "${TRAFFIC_PLUGIN_DIR}" --out "${SCRIPT_DIR}/bindu-traffic-graph-plugin-1.0.0.tar.gz"
+"${STUDIO_BIN}" plugin apply --bundle "${SCRIPT_DIR}/bindu-traffic-graph-plugin-1.0.0.tar.gz" --target root "${AUTH_FLAGS[@]}"
 wait_bindu_ready
 
 echo "[Step 3] Registering solution manifest..."

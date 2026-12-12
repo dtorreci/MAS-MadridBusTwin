@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}/tools"
+exec go run ./cmd/build-madrid-graph \
+  --gtfs-catalog "${ROOT_DIR}/data/artifacts/gtfs_catalog.json" \
+  --out-graph "${ROOT_DIR}/data/artifacts/traffic/madrid_traffic_graph.json" \
+  --out-geojson "${ROOT_DIR}/data/artifacts/traffic/madrid_bus_corridors.geojson" \
+  "$@"

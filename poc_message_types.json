@@ -955,6 +955,272 @@
           "description": "ISO-8601 UTC timestamp of latest stats rollup."
         }
       ]
+    },
+    {
+      "name": "TrafficPollTrigger",
+      "description": "Triggers bindu-traffic-graph-plugin to ingest Informo pm.xml + incidents and run Network-IDW + BPR delay prediction.",
+      "emoji": "🚦",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 5,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "trigger_id",
+          "type": "string",
+          "required": false,
+          "description": "Optional manual trigger identifier."
+        }
+      ]
+    },
+    {
+      "name": "TrafficSensorSnapshot",
+      "description": "Normalized Madrid Informo pm.xml sensor snapshot (WGS84) emitted by bindu-traffic-graph-plugin.",
+      "emoji": "📡",
+      "version": "1.0.0",
+      "persist": false,
+      "retentionMode": "count",
+      "retentionValue": 10,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "source",
+          "type": "string",
+          "required": true,
+          "description": "Feed identifier (informo-pm-xml)."
+        },
+        {
+          "name": "sensor_count",
+          "type": "integer",
+          "required": true,
+          "description": "Total valid sensors normalized in this cycle.",
+          "minimum": 0
+        },
+        {
+          "name": "sensors",
+          "type": "string",
+          "required": true,
+          "description": "Compact JSON array of normalized sensor readings in WGS84."
+        }
+      ]
+    },
+    {
+      "name": "CorridorTrafficState",
+      "description": "Interpolated congestion and BPR impedance delta state per directed OSM edge.",
+      "emoji": "🛣️",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 40,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "cycle_id",
+          "type": "string",
+          "required": true,
+          "description": "5-minute cycle identifier (YYYYMMDD-HHMM)."
+        },
+        {
+          "name": "edges",
+          "type": "string",
+          "required": true,
+          "description": "Compact JSON array of delta edges with carga_interpolada, t0_sec, t_est_sec, has_bus_lane, incident_active."
+        }
+      ]
+    },
+    {
+      "name": "BusDelayPrediction",
+      "description": "Corridor-level BPR bus delay prediction emitted by bindu-traffic-graph-plugin.",
+      "emoji": "⏱️",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 100,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "EMT line identifier."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": false,
+          "description": "Public EMT line label."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "required": true,
+          "description": "outbound or inbound."
+        },
+        {
+          "name": "bus_id",
+          "type": "string",
+          "required": true,
+          "description": "Vehicle or corridor twin identifier."
+        },
+        {
+          "name": "current_edge_id",
+          "type": "string",
+          "required": true,
+          "description": "Current directed edge ID."
+        },
+        {
+          "name": "target_stop_id",
+          "type": "string",
+          "required": true,
+          "description": "Target stop ID."
+        },
+        {
+          "name": "target_stop_name",
+          "type": "string",
+          "required": false,
+          "description": "Target stop name."
+        },
+        {
+          "name": "scheduled_eta_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Scheduled ETA in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "predicted_eta_sec",
+          "type": "integer",
+          "required": true,
+          "description": "BPR-predicted ETA in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "predicted_delay_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Predicted delay in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "bottleneck_edges",
+          "type": "string",
+          "required": false,
+          "description": "Compact JSON array of most congested directed edges along the corridor."
+        },
+        {
+          "name": "affected_by_incident",
+          "type": "boolean",
+          "required": true,
+          "description": "True if an active road incident affects this corridor."
+        },
+        {
+          "name": "bus_lane_coverage_pct",
+          "type": "number",
+          "required": true,
+          "description": "Fraction [0..1] of corridor edges with dedicated bus lane."
+        }
+      ]
+    },
+    {
+      "name": "BusDelayAlert",
+      "description": "Deterministic CEL alert emitted when BPR predicted delay exceeds operational thresholds.",
+      "emoji": "🚨",
+      "version": "1.0.0",
+      "persist": true,
+      "retentionMode": "count",
+      "retentionValue": 50,
+      "routing": [
+        "local",
+        "parent"
+      ],
+      "properties": [
+        {
+          "name": "alert_id",
+          "type": "string",
+          "required": true,
+          "description": "Unique delay alert ID."
+        },
+        {
+          "name": "line_id",
+          "type": "string",
+          "required": true,
+          "description": "EMT line ID."
+        },
+        {
+          "name": "line_label",
+          "type": "string",
+          "required": false,
+          "description": "Public EMT line label."
+        },
+        {
+          "name": "bus_id",
+          "type": "string",
+          "required": true,
+          "description": "Corridor or vehicle ID."
+        },
+        {
+          "name": "target_stop_id",
+          "type": "string",
+          "required": true,
+          "description": "Target stop ID."
+        },
+        {
+          "name": "predicted_delay_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Predicted delay in seconds.",
+          "minimum": 0
+        },
+        {
+          "name": "bus_lane_coverage_pct",
+          "type": "number",
+          "required": true,
+          "description": "Dedicated bus lane coverage ratio."
+        },
+        {
+          "name": "affected_by_incident",
+          "type": "boolean",
+          "required": true,
+          "description": "Whether an active incident contributes to the delay."
+        },
+        {
+          "name": "severity",
+          "type": "string",
+          "required": true,
+          "description": "WARNING or CRITICAL.",
+          "enum": [
+            "WARNING",
+            "CRITICAL"
+          ]
+        },
+        {
+          "name": "requires_semantic_ai",
+          "type": "boolean",
+          "required": true,
+          "description": "True when severe delay + incident should wake the semantic reactor."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "required": true,
+          "description": "Human-readable operational summary."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC timestamp."
+        }
+      ]
     }
   ]
 }
