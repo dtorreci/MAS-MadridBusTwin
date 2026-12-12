@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=1.2.0">
+<link rel="stylesheet" href="/static/app.css?v=1.3.0">
 </head>
 <body>
 <div id="map"></div>
@@ -130,7 +130,7 @@ const viewerHTML = `<!doctype html>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=1.2.0"></script>
+<script src="/static/app.js?v=1.3.0"></script>
 </body>
 </html>
 `

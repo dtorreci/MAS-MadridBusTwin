@@ -113,19 +113,28 @@ type EdgeTrafficState struct {
 }
 
 type BusDelayPredictionItem struct {
-	LineID             string   `json:"line_id"`
-	LineLabel          string   `json:"line_label"`
-	Direction          string   `json:"direction"`
-	BusID              string   `json:"bus_id"`
-	CurrentEdgeID      string   `json:"current_edge_id"`
-	TargetStopID       string   `json:"target_stop_id"`
-	TargetStopName     string   `json:"target_stop_name"`
-	ScheduledETASec    int      `json:"scheduled_eta_sec"`
-	PredictedETASec    int      `json:"predicted_eta_sec"`
-	PredictedDelaySec  int      `json:"predicted_delay_sec"`
-	BottleneckEdges    []string `json:"bottleneck_edges"`
-	AffectedByIncident bool     `json:"affected_by_incident"`
-	BusLaneCoveragePct float64  `json:"bus_lane_coverage_pct"`
+	LineID                string          `json:"line_id"`
+	LineLabel             string          `json:"line_label"`
+	Direction             string          `json:"direction"`
+	BusID                 string          `json:"bus_id"`
+	CurrentEdgeID         string          `json:"current_edge_id"`
+	TargetStopID          string          `json:"target_stop_id"`
+	TargetStopName        string          `json:"target_stop_name"`
+	ScheduledETASec       int             `json:"scheduled_eta_sec"`
+	PredictedETASec       int             `json:"predicted_eta_sec"`
+	PredictedDelaySec     int             `json:"predicted_delay_sec"`
+	BPRDelaySec           int             `json:"bpr_delay_sec"`
+	PredictedDelayP90Sec  int             `json:"predicted_delay_p90_sec"`
+	MLConfidence          float64         `json:"ml_confidence"`
+	MLModelVersion        string          `json:"ml_model_version"`
+	AlertCategory         string          `json:"alert_category,omitempty"`
+	AlertActiveNow        bool            `json:"alert_active_now"`
+	MatchedStreets        []string        `json:"matched_streets,omitempty"`
+	PredictionExplanation string          `json:"prediction_explanation"`
+	BottleneckEdges       []string        `json:"bottleneck_edges"`
+	AffectedByIncident    bool            `json:"affected_by_incident"`
+	BusLaneCoveragePct    float64         `json:"bus_lane_coverage_pct"`
+	Features              DelayMLFeatures `json:"-"`
 }
 
 type TrafficEngine struct {
@@ -135,6 +144,7 @@ type TrafficEngine struct {
 	WeightsByEdge   [][]SparseWeight
 	Predecessors    map[int][]int
 	EdgeDirectCount []int
+	RouteRingEdges  [][]int
 }
 
 func LoadTrafficEngine(path string) (*TrafficEngine, error) {
@@ -179,7 +189,73 @@ func NewTrafficEngine(art TrafficGraphArtifact) *TrafficEngine {
 			eng.WeightsByEdge[w.EdgeIdx] = append(eng.WeightsByEdge[w.EdgeIdx], w)
 		}
 	}
+	eng.buildRouteRingEdges()
 	return eng
+}
+
+func (e *TrafficEngine) buildRouteRingEdges() {
+	e.RouteRingEdges = make([][]int, len(e.Artifact.Routes))
+	if len(e.Artifact.Edges) == 0 || len(e.Artifact.Routes) == 0 {
+		return
+	}
+	// ~450m grid cells (0.004 deg lat/lon) for fast detour-ring edge lookup
+	type cellKey struct{ gx, gy int }
+	grid := make(map[cellKey][]int, len(e.Artifact.Edges))
+	for i, edge := range e.Artifact.Edges {
+		if len(edge.Coords) == 0 {
+			continue
+		}
+		mid := edge.Coords[len(edge.Coords)/2]
+		k := cellKey{int(math.Floor(mid[0] / 0.004)), int(math.Floor(mid[1] / 0.004))}
+		grid[k] = append(grid[k], i)
+	}
+	for rIdx, r := range e.Artifact.Routes {
+		onRoute := make(map[int]bool, len(r.EdgeIDs))
+		for _, eid := range r.EdgeIDs {
+			if idx, ok := e.EdgeByID[eid]; ok {
+				onRoute[idx] = true
+			}
+		}
+		seenRing := make(map[int]bool)
+		var ring []int
+		// Sample up to 12 stops along the route to bound ring size
+		step := 1
+		if len(r.Stops) > 12 {
+			step = len(r.Stops) / 12
+		}
+		for sIdx := 0; sIdx < len(r.Stops); sIdx += step {
+			st := r.Stops[sIdx]
+			if st.Lat == 0 && st.Lon == 0 {
+				continue
+			}
+			gx := int(math.Floor(st.Lon / 0.004))
+			gy := int(math.Floor(st.Lat / 0.004))
+			for dx := -1; dx <= 1; dx++ {
+				for dy := -1; dy <= 1; dy++ {
+					for _, eIdx := range grid[cellKey{gx + dx, gy + dy}] {
+						if onRoute[eIdx] || seenRing[eIdx] {
+							continue
+						}
+						seenRing[eIdx] = true
+						ring = append(ring, eIdx)
+						if len(ring) >= 40 {
+							break
+						}
+					}
+					if len(ring) >= 40 {
+						break
+					}
+				}
+				if len(ring) >= 40 {
+					break
+				}
+			}
+			if len(ring) >= 40 {
+				break
+			}
+		}
+		e.RouteRingEdges[rIdx] = ring
+	}
 }
 
 func parseCommaFloat(s string) (float64, error) {
@@ -392,6 +468,20 @@ func (e *TrafficEngine) EvaluateCycle(
 	prevIncident map[string]bool,
 	now time.Time,
 ) CycleResult {
+	return e.EvaluateCycleWithAlertsAndML(readings, incidents, nil, nil, prevCarga, prevIncident, now)
+}
+
+// EvaluateCycleWithAlertsAndML executes c_hat = W * c, incident floor injection,
+// BPR impedance, EMT alert fusion, and ML residual delay prediction.
+func (e *TrafficEngine) EvaluateCycleWithAlertsAndML(
+	readings []SensorReading,
+	incidents []IncidentPoint,
+	activeAlerts []ParsedTransitAlert,
+	mlModel *DelayMLModel,
+	prevCarga map[string]float64,
+	prevIncident map[string]bool,
+	now time.Time,
+) CycleResult {
 	cVec := make([]float64, len(e.Artifact.Sensors))
 	hasReading := make([]bool, len(e.Artifact.Sensors))
 
@@ -441,6 +531,12 @@ func (e *TrafficEngine) EvaluateCycle(
 				}
 			}
 		}
+	}
+
+	// Capture previous carga snapshot before updating prevCarga for delta_carga_15m feature
+	oldCarga := make(map[string]float64, len(prevCarga))
+	for k, v := range prevCarga {
+		oldCarga[k] = v
 	}
 
 	// 3. BPR impedance & delta emission
@@ -507,39 +603,117 @@ func (e *TrafficEngine) EvaluateCycle(
 		return deltaEdges[i].CargaInterpolada > deltaEdges[j].CargaInterpolada
 	})
 
-	// 4. Bus delay prediction per route/corridor
+	// 4. Bus delay prediction per route/corridor (BPR + EMT Alert Fusion + ML Residual)
+	localNow := now
+	if loc, err := time.LoadLocation("Europe/Madrid"); err == nil {
+		localNow = now.In(loc)
+	}
+	hourFrac := float64(localNow.Hour()) + float64(localNow.Minute())/60.0
+	hourSin := math.Sin(2.0 * math.Pi * hourFrac / 24.0)
+	hourCos := math.Cos(2.0 * math.Pi * hourFrac / 24.0)
+	isWeekend := 0.0
+	if localNow.Weekday() == time.Saturday || localNow.Weekday() == time.Sunday {
+		isWeekend = 1.0
+	}
+
 	var preds []BusDelayPredictionItem
-	for _, r := range e.Artifact.Routes {
+	for rIdx, r := range e.Artifact.Routes {
 		if len(r.EdgeIDs) == 0 || len(r.Stops) < 2 {
 			continue
 		}
 		var sumT0, sumTEst float64
-		var busLaneCount int
+		var sumCarga, maxCarga, sumDeltaCarga float64
+		var busLaneCount, incEdgeCount, validEdges int
 		var affectedInc bool
 		var bottlenecks []string
+		cargas := make([]float64, 0, len(r.EdgeIDs))
 
 		for _, eid := range r.EdgeIDs {
 			st, ok := edgeStateByID[eid]
 			if !ok {
 				continue
 			}
+			validEdges++
 			sumT0 += st.T0Sec
 			sumTEst += st.TEstSec
+			sumCarga += st.CargaInterpolada
+			cargas = append(cargas, st.CargaInterpolada)
+			if st.CargaInterpolada > maxCarga {
+				maxCarga = st.CargaInterpolada
+			}
+			if oc, had := oldCarga[eid]; had {
+				sumDeltaCarga += st.CargaInterpolada - oc
+			}
 			if st.HasBusLane {
 				busLaneCount++
 			}
 			if st.IncidentActive {
 				affectedInc = true
+				incEdgeCount++
 			}
 			if st.CargaInterpolada >= 55.0 && len(bottlenecks) < 5 {
 				bottlenecks = append(bottlenecks, eid)
 			}
 		}
 
-		delaySec := int(math.Round(sumTEst - sumT0))
-		if delaySec < 0 {
-			delaySec = 0
+		bprDelaySec := int(math.Round(sumTEst - sumT0))
+		if bprDelaySec < 0 {
+			bprDelaySec = 0
 		}
+
+		var meanCarga, meanDeltaCarga, incPct float64
+		if validEdges > 0 {
+			meanCarga = sumCarga / float64(validEdges)
+			meanDeltaCarga = sumDeltaCarga / float64(validEdges)
+			incPct = float64(incEdgeCount) / float64(validEdges)
+		}
+		p90Carga := percentile90(cargas)
+
+		// Ring carga (parallel/nearby edges within ~400m to capture detour spillover)
+		var ringCarga float64
+		if rIdx < len(e.RouteRingEdges) && len(e.RouteRingEdges[rIdx]) > 0 {
+			var rSum float64
+			for _, reIdx := range e.RouteRingEdges[rIdx] {
+				rSum += allEdges[reIdx].CargaInterpolada
+			}
+			ringCarga = rSum / float64(len(e.RouteRingEdges[rIdx]))
+		} else {
+			ringCarga = meanCarga
+		}
+
+		covPct := round2(float64(busLaneCount) / float64(len(r.EdgeIDs)))
+		alertMatch := MatchRouteAlerts(r, activeAlerts, now)
+
+		var hasAlertF, activeAlertF float64
+		if alertMatch.HasAlert {
+			hasAlertF = 1.0
+		}
+		if alertMatch.AlertActiveNow {
+			activeAlertF = 1.0
+		}
+		linesNorm := math.Min(1.0, float64(alertMatch.AffectedLinesCount)/30.0)
+
+		feats := DelayMLFeatures{
+			BPRDelaySec:        float64(bprDelaySec),
+			RouteT0Sec:         round2(sumT0),
+			MeanCarga:          round1(meanCarga),
+			P90Carga:           round1(p90Carga),
+			MaxCarga:           round1(maxCarga),
+			RingCarga:          round1(ringCarga),
+			DeltaCarga15m:      round2(meanDeltaCarga),
+			BusLaneCoverage:    covPct,
+			InformoIncidentPct: round2(incPct),
+			HasEMTAlert:        hasAlertF,
+			EMTAlertImpact:     round2(alertMatch.AlertImpactScore),
+			EMTAlertActiveNow:  activeAlertF,
+			EMTAlertLinesNorm:  round2(linesNorm),
+			EMTAlertStopMatch:  alertMatch.MatchedStopPct,
+			HourSin:            round2(hourSin),
+			HourCos:            round2(hourCos),
+			IsWeekend:          isWeekend,
+		}
+		mlOut := PredictDelay(mlModel, feats, alertMatch)
+
 		lastStop := r.Stops[len(r.Stops)-1]
 		schedETA := lastStop.ScheduledSec
 		if schedETA <= 0 {
@@ -549,23 +723,31 @@ func (e *TrafficEngine) EvaluateCycle(
 		if r.DirectionID == 1 {
 			dir = "inbound"
 		}
-		covPct := round2(float64(busLaneCount) / float64(len(r.EdgeIDs)))
 		curEdge := r.EdgeIDs[0]
 
 		preds = append(preds, BusDelayPredictionItem{
-			LineID:             r.LineID,
-			LineLabel:          r.LineLabel,
-			Direction:          dir,
-			BusID:              fmt.Sprintf("EMT-CORRIDOR-%s-%d", r.LineLabel, r.DirectionID),
-			CurrentEdgeID:      curEdge,
-			TargetStopID:       lastStop.StopID,
-			TargetStopName:     lastStop.StopName,
-			ScheduledETASec:    schedETA,
-			PredictedETASec:    schedETA + delaySec,
-			PredictedDelaySec:  delaySec,
-			BottleneckEdges:    bottlenecks,
-			AffectedByIncident: affectedInc,
-			BusLaneCoveragePct: covPct,
+			LineID:                r.LineID,
+			LineLabel:             r.LineLabel,
+			Direction:             dir,
+			BusID:                 fmt.Sprintf("EMT-CORRIDOR-%s-%d", r.LineLabel, r.DirectionID),
+			CurrentEdgeID:         curEdge,
+			TargetStopID:          lastStop.StopID,
+			TargetStopName:        lastStop.StopName,
+			ScheduledETASec:       schedETA,
+			PredictedETASec:       schedETA + mlOut.PredictedDelaySec,
+			PredictedDelaySec:     mlOut.PredictedDelaySec,
+			BPRDelaySec:           bprDelaySec,
+			PredictedDelayP90Sec:  mlOut.PredictedDelayP90Sec,
+			MLConfidence:          mlOut.Confidence,
+			MLModelVersion:        mlOut.ModelVersion,
+			AlertCategory:         alertMatch.BestCategory,
+			AlertActiveNow:        alertMatch.AlertActiveNow,
+			MatchedStreets:        alertMatch.MatchedStreets,
+			PredictionExplanation: mlOut.Explanation,
+			BottleneckEdges:       bottlenecks,
+			AffectedByIncident:    affectedInc || (alertMatch.HasAlert && alertMatch.AlertActiveNow),
+			BusLaneCoveragePct:    covPct,
+			Features:              feats,
 		})
 	}
 

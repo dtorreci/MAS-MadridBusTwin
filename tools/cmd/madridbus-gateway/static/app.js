@@ -1080,18 +1080,25 @@ function renderSavedStops() {
 function renderAlerts() {
   const box = document.getElementById('alertsList');
   if (!box) return;
-  const bprItems = (state.trafficAlerts || []).slice(0, 6).map(al =>
-    '<div class="alert-item">' +
-      '<b>[BPR ' + esc(al.alert_level || 'DELAY') + '] L' + esc(al.line_id || '') + '</b> · +' + Math.round((Number(al.predicted_delay_sec) || 0) / 60) + ' min' +
-      '<div style="color:var(--dim)">' + esc(al.summary || (al.bus_id + ' -> ' + al.target_stop_id)) + '</div>' +
-    '</div>'
-  );
-  const predItems = (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).map(p =>
-    '<div class="alert-item">' +
-      '<b>[BPR ETA] L' + esc(p.line_label || p.line_id || '') + '</b> · ' + esc(p.target_stop_name || p.target_stop_id || '') + ' (+' + Math.round(Number(p.predicted_delay_sec) / 60) + 'm)' +
-      '<div style="color:var(--dim)">Bus ' + esc(p.bus_id || '') + ' · Carril bus ' + Math.round((Number(p.bus_lane_coverage_pct) || 0) * 100) + '%</div>' +
-    '</div>'
-  );
+  const bprItems = (state.trafficAlerts || []).slice(0, 6).map(al => {
+    const conf = Number(al.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(al.ml_confidence) * 100) + '%' : '';
+    const cat = al.alert_category && al.alert_category !== 'NONE' ? ' [' + esc(al.alert_category) + ']' : '';
+    const detail = al.prediction_explanation || al.summary || (al.bus_id + ' -> ' + al.target_stop_id);
+    return '<div class="alert-item">' +
+      '<b>[ML ' + esc(al.alert_level || 'DELAY') + '] L' + esc(al.line_id || '') + '</b>' + cat + ' · +' + Math.round((Number(al.predicted_delay_sec) || 0) / 60) + ' min' + conf +
+      '<div style="color:var(--dim)">' + esc(detail) + '</div>' +
+    '</div>';
+  });
+  const predItems = (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).map(p => {
+    const conf = Number(p.ml_confidence) > 0 ? ' · ML ' + Math.round(Number(p.ml_confidence) * 100) + '%' : '';
+    const cat = p.alert_category && p.alert_category !== 'NONE' ? ' · ' + esc(p.alert_category) : '';
+    const expl = p.prediction_explanation ? '<div style="color:var(--dim)">' + esc(p.prediction_explanation) + '</div>' : '';
+    return '<div class="alert-item">' +
+      '<b>[ML ETA] L' + esc(p.line_label || p.line_id || '') + '</b> · ' + esc(p.target_stop_name || p.target_stop_id || '') + ' (+' + Math.round(Number(p.predicted_delay_sec) / 60) + 'm' + conf + ')' +
+      '<div style="color:var(--dim)">Bus ' + esc(p.bus_id || '') + ' · Carril bus ' + Math.round((Number(p.bus_lane_coverage_pct) || 0) * 100) + '%' + cat + '</div>' +
+      expl +
+    '</div>';
+  });
   const emtItems = (state.alerts || []).slice(0, 8).map(al =>
     '<div class="alert-item">' +
       '<b>[' + esc(al.severity || 'INFO') + '] ' + esc(al.line_id || '') + '</b> · ' + esc(al.title || al.alert_type || '') +
@@ -1264,11 +1271,16 @@ window.__MADRID_TWIN_DEBUG__ = {
 };
 
 function isMobileViewport() {
-  return window.innerWidth <= 768;
+  return window.innerWidth <= 900;
 }
 
 function setMobileSheetCollapsed(collapsed) {
   document.body.classList.toggle('mobile-sheet-collapsed', !!collapsed);
+  if (collapsed) {
+    document.querySelectorAll('.mobile-tab-btn[data-tab-target]').forEach(btn => {
+      btn.classList.remove('active');
+    });
+  }
   const toggleBtn = document.getElementById('mobileSheetToggle');
   if (toggleBtn) {
     const key = collapsed ? 'sheet_show' : 'sheet_hide';
@@ -1340,6 +1352,9 @@ function bindUIEvents() {
 document.addEventListener('DOMContentLoaded', () => {
   bindUIEvents();
   setLang('es');
+  if (isMobileViewport()) {
+    setMobileSheetCollapsed(true);
+  }
   initMap();
   fetchNetwork();
   fetchTrafficCorridors();

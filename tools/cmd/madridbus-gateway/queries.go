@@ -409,20 +409,31 @@ type BusDelayPredictionState struct {
 	PredictedETASec    int      `json:"predicted_eta_sec"`
 	PredictedDelaySec  int      `json:"predicted_delay_sec"`
 	BottleneckEdges    []string `json:"bottleneck_edges"`
-	AffectedByIncident bool     `json:"affected_by_incident"`
-	BusLaneCoveragePct float64  `json:"bus_lane_coverage_pct"`
-	UpdatedAt          string   `json:"updated_at"`
+	AffectedByIncident    bool     `json:"affected_by_incident"`
+	BusLaneCoveragePct    float64  `json:"bus_lane_coverage_pct"`
+	BPRDelaySec           float64  `json:"bpr_delay_sec"`
+	PredictedDelayP90Sec  int      `json:"predicted_delay_p90_sec"`
+	MLConfidence          float64  `json:"ml_confidence"`
+	MLModelVersion        string   `json:"ml_model_version"`
+	AlertCategory         string   `json:"alert_category"`
+	AlertActiveNow        bool     `json:"alert_active_now"`
+	MatchedStreets        string   `json:"matched_streets"`
+	PredictionExplanation string   `json:"prediction_explanation"`
+	UpdatedAt             string   `json:"updated_at"`
 }
 
 type BusDelayAlertState struct {
-	AlertLevel         string `json:"alert_level"`
-	LineID             string `json:"line_id"`
-	BusID              string `json:"bus_id"`
-	TargetStopID       string `json:"target_stop_id"`
-	PredictedDelaySec  int    `json:"predicted_delay_sec"`
-	AffectedByIncident bool   `json:"affected_by_incident"`
-	Summary            string `json:"summary"`
-	UpdatedAt          string `json:"updated_at"`
+	AlertLevel            string  `json:"alert_level"`
+	LineID                string  `json:"line_id"`
+	BusID                 string  `json:"bus_id"`
+	TargetStopID          string  `json:"target_stop_id"`
+	PredictedDelaySec     int     `json:"predicted_delay_sec"`
+	AffectedByIncident    bool    `json:"affected_by_incident"`
+	MLConfidence          float64 `json:"ml_confidence"`
+	AlertCategory         string  `json:"alert_category"`
+	PredictionExplanation string  `json:"prediction_explanation"`
+	Summary               string  `json:"summary"`
+	UpdatedAt             string  `json:"updated_at"`
 }
 
 func BuildLatestCorridorTrafficSQL() string {
@@ -451,7 +462,15 @@ func BuildLatestBusDelayPredictionsSQL() string {
   COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), 0) AS predicted_delay_sec,
   COALESCE(json_extract(raw_json, '$.fields.bottleneck_edges'), '[]') AS bottleneck_edges_json,
   COALESCE(CAST(json_extract(raw_json, '$.fields.affected_by_incident') AS INTEGER), 0) AS affected_by_incident,
-  COALESCE(CAST(json_extract(raw_json, '$.fields.bus_lane_coverage_pct') AS REAL), 0.0) AS bus_lane_coverage_pct
+  COALESCE(CAST(json_extract(raw_json, '$.fields.bus_lane_coverage_pct') AS REAL), 0.0) AS bus_lane_coverage_pct,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.bpr_delay_sec') AS REAL), 0.0) AS bpr_delay_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_p90_sec') AS INTEGER), 0) AS predicted_delay_p90_sec,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.ml_confidence') AS REAL), 0.0) AS ml_confidence,
+  COALESCE(json_extract(raw_json, '$.fields.ml_model_version'), '') AS ml_model_version,
+  COALESCE(json_extract(raw_json, '$.fields.alert_category'), '') AS alert_category,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.alert_active_now') AS INTEGER), 0) AS alert_active_now,
+  COALESCE(json_extract(raw_json, '$.fields.matched_streets'), '') AS matched_streets,
+  COALESCE(json_extract(raw_json, '$.fields.prediction_explanation'), '') AS prediction_explanation
 FROM v_messages
 WHERE "$type" = 'BusDelayPrediction'
   AND datetime("$when") >= datetime('now', '-30 minutes')
@@ -462,12 +481,15 @@ LIMIT 40`
 func BuildLatestBusDelayAlertsSQL() string {
 	return `SELECT
   "$when" AS updated_at,
-  COALESCE(json_extract(raw_json, '$.fields.alert_level'), '') AS alert_level,
+  COALESCE(json_extract(raw_json, '$.fields.severity'), json_extract(raw_json, '$.fields.alert_level'), '') AS alert_level,
   COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
   COALESCE(json_extract(raw_json, '$.fields.bus_id'), '') AS bus_id,
   COALESCE(json_extract(raw_json, '$.fields.target_stop_id'), '') AS target_stop_id,
   COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), 0) AS predicted_delay_sec,
   COALESCE(CAST(json_extract(raw_json, '$.fields.affected_by_incident') AS INTEGER), 0) AS affected_by_incident,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.ml_confidence') AS REAL), 0.0) AS ml_confidence,
+  COALESCE(json_extract(raw_json, '$.fields.alert_category'), '') AS alert_category,
+  COALESCE(json_extract(raw_json, '$.fields.prediction_explanation'), '') AS prediction_explanation,
   COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS summary
 FROM v_messages
 WHERE "$type" = 'BusDelayAlert'
@@ -517,9 +539,17 @@ func decodeBusDelayPredictionRows(rows []map[string]any) []BusDelayPredictionSta
 			PredictedETASec:    asInt(r["predicted_eta_sec"]),
 			PredictedDelaySec:  asInt(r["predicted_delay_sec"]),
 			BottleneckEdges:    bn,
-			AffectedByIncident: asInt(r["affected_by_incident"]) != 0,
-			BusLaneCoveragePct: asFloat(r["bus_lane_coverage_pct"]),
-			UpdatedAt:          asString(r["updated_at"]),
+			AffectedByIncident:    asInt(r["affected_by_incident"]) != 0,
+			BusLaneCoveragePct:    asFloat(r["bus_lane_coverage_pct"]),
+			BPRDelaySec:           asFloat(r["bpr_delay_sec"]),
+			PredictedDelayP90Sec:  asInt(r["predicted_delay_p90_sec"]),
+			MLConfidence:          asFloat(r["ml_confidence"]),
+			MLModelVersion:        asString(r["ml_model_version"]),
+			AlertCategory:         asString(r["alert_category"]),
+			AlertActiveNow:        asInt(r["alert_active_now"]) != 0,
+			MatchedStreets:        asString(r["matched_streets"]),
+			PredictionExplanation: asString(r["prediction_explanation"]),
+			UpdatedAt:             asString(r["updated_at"]),
 		})
 	}
 	return out
@@ -529,14 +559,17 @@ func decodeBusDelayAlertRows(rows []map[string]any) []BusDelayAlertState {
 	out := make([]BusDelayAlertState, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, BusDelayAlertState{
-			AlertLevel:         asString(r["alert_level"]),
-			LineID:             asString(r["line_id"]),
-			BusID:              asString(r["bus_id"]),
-			TargetStopID:       asString(r["target_stop_id"]),
-			PredictedDelaySec:  asInt(r["predicted_delay_sec"]),
-			AffectedByIncident: asInt(r["affected_by_incident"]) != 0,
-			Summary:            asString(r["summary"]),
-			UpdatedAt:          asString(r["updated_at"]),
+			AlertLevel:            asString(r["alert_level"]),
+			LineID:                asString(r["line_id"]),
+			BusID:                 asString(r["bus_id"]),
+			TargetStopID:          asString(r["target_stop_id"]),
+			PredictedDelaySec:     asInt(r["predicted_delay_sec"]),
+			AffectedByIncident:    asInt(r["affected_by_incident"]) != 0,
+			MLConfidence:          asFloat(r["ml_confidence"]),
+			AlertCategory:         asString(r["alert_category"]),
+			PredictionExplanation: asString(r["prediction_explanation"]),
+			Summary:               asString(r["summary"]),
+			UpdatedAt:             asString(r["updated_at"]),
 		})
 	}
 	return out

@@ -25,6 +25,9 @@ const (
 	MaxSnapshotSensors     = 250
 	MaxCorridorDeltaEdges  = 500
 	MaxDelayPredictions    = 80
+	MinRealObsForAutoTrain = 50
+	RetrainObsGrowthStep   = 100
+	RetrainMinCooldown     = 10 * time.Minute
 )
 
 type TrafficGraphPlugin struct {
@@ -33,12 +36,24 @@ type TrafficGraphPlugin struct {
 	incidentsURL string
 	httpClient   *http.Client
 
-	tickInFlight atomic.Bool
+	mlModelPath       string
+	obsLogger         *MLObservationLogger
+	retrainMinObs     int
+	retrainGrowthStep int
+	retrainCooldown   time.Duration
 
-	mu           sync.RWMutex
-	engine       *TrafficEngine
-	prevCarga    map[string]float64
-	prevIncident map[string]bool
+	tickInFlight    atomic.Bool
+	retrainInFlight atomic.Bool
+
+	mu               sync.RWMutex
+	engine           *TrafficEngine
+	mlModel          *DelayMLModel
+	mlModelModTime   time.Time
+	lastRetrainAt    time.Time
+	prevCarga        map[string]float64
+	prevIncident     map[string]bool
+	activeAlerts     map[string]ParsedTransitAlert
+	latestPredByLine map[string]BusDelayPredictionItem
 
 	shutdownMu sync.Mutex
 	lifeCtx    context.Context
@@ -59,16 +74,31 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 	if incURL == "" {
 		incURL = DefaultIncidentsXMLURL
 	}
+	mlModelPath := strings.TrimSpace(os.Getenv("MADRIDTRAFFIC_ML_MODEL_PATH"))
+	if mlModelPath == "" {
+		mlModelPath = DefaultMLModelPath
+	}
+	mlObsPath := strings.TrimSpace(os.Getenv("MADRIDTRAFFIC_ML_OBS_PATH"))
+	if mlObsPath == "" {
+		mlObsPath = DefaultMLObsPath
+	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &TrafficGraphPlugin{
-		graphPath:    graphPath,
-		pmURL:        pmURL,
-		incidentsURL: incURL,
-		httpClient:   &http.Client{Timeout: 15 * time.Second},
-		prevCarga:    make(map[string]float64),
-		prevIncident: make(map[string]bool),
-		lifeCtx:      lifeCtx,
-		lifeCancel:   lifeCancel,
+		graphPath:         graphPath,
+		pmURL:             pmURL,
+		incidentsURL:      incURL,
+		mlModelPath:       mlModelPath,
+		obsLogger:         NewMLObservationLogger(mlObsPath),
+		retrainMinObs:     MinRealObsForAutoTrain,
+		retrainGrowthStep: RetrainObsGrowthStep,
+		retrainCooldown:   RetrainMinCooldown,
+		httpClient:        &http.Client{Timeout: 15 * time.Second},
+		prevCarga:        make(map[string]float64),
+		prevIncident:     make(map[string]bool),
+		activeAlerts:     make(map[string]ParsedTransitAlert),
+		latestPredByLine: make(map[string]BusDelayPredictionItem),
+		lifeCtx:          lifeCtx,
+		lifeCancel:       lifeCancel,
 	}
 }
 
@@ -76,6 +106,8 @@ func (p *TrafficGraphPlugin) Handshake() sdk.HandshakeInfo {
 	return sdk.HandshakeInfo{
 		Inputs: []string{
 			"TrafficPollTrigger",
+			"TransitAlertEvent",
+			"BusStopArrival",
 		},
 		Outputs: []string{
 			"TrafficSensorSnapshot",
@@ -188,8 +220,83 @@ func (p *TrafficGraphPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.M
 	return nil, nil
 }
 
+func (p *TrafficGraphPlugin) ensureMLModelLoaded(ctx *sdk.Context) *DelayMLModel {
+	if strings.TrimSpace(p.mlModelPath) == "" {
+		return nil
+	}
+	st, err := os.Stat(filepath.Clean(p.mlModelPath))
+	if err != nil {
+		p.mu.RLock()
+		m := p.mlModel
+		p.mu.RUnlock()
+		if m == nil && os.IsNotExist(err) {
+			obsPath := ""
+			if p.obsLogger != nil {
+				obsPath = p.obsLogger.Path()
+			}
+			if trained, trainErr := TrainAndSaveDelayMLModel(obsPath, p.mlModelPath, time.Now().UTC()); trainErr == nil {
+				p.mu.Lock()
+				p.mlModel = trained
+				p.lastRetrainAt = time.Now().UTC()
+				if stNew, statErr := os.Stat(filepath.Clean(p.mlModelPath)); statErr == nil {
+					p.mlModelModTime = stNew.ModTime()
+				}
+				p.mu.Unlock()
+				if ctx != nil && ctx.Logger() != nil {
+					ctx.Logger().Printf("[bindu-traffic-graph-plugin] bootstrapped pure-Go ML model %s (%d trees, val_mae=%.1fs)",
+						trained.ModelVersion, len(trained.Trees), trained.ValMAESec)
+				}
+				return trained
+			}
+		}
+		return m
+	}
+	p.mu.RLock()
+	cached := p.mlModel
+	modTime := p.mlModelModTime
+	p.mu.RUnlock()
+	if cached != nil && !st.ModTime().After(modTime) {
+		return cached
+	}
+	loaded, err := LoadDelayMLModel(p.mlModelPath)
+	if err != nil {
+		if ctx != nil && ctx.Logger() != nil {
+			ctx.Logger().Printf("[bindu-traffic-graph-plugin] ML model load warning (%s): %v", p.mlModelPath, err)
+		}
+		return cached
+	}
+	p.mu.Lock()
+	p.mlModel = loaded
+	p.mlModelModTime = st.ModTime()
+	p.mu.Unlock()
+	if ctx != nil && ctx.Logger() != nil {
+		ctx.Logger().Printf("[bindu-traffic-graph-plugin] loaded ML delay model %s (%d trees, %d samples)",
+			loaded.ModelVersion, len(loaded.Trees), loaded.NumSamples)
+	}
+	return loaded
+}
+
 func (p *TrafficGraphPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.Message, error) {
-	if event.MessageType != "TrafficPollTrigger" {
+	now := time.Now().UTC()
+	switch event.MessageType {
+	case "TransitAlertEvent":
+		if parsed, ok := ParseTransitAlertPayload(event.Payload, now); ok {
+			key := parsed.AlertID
+			if key == "" {
+				key = parsed.LineID + "|" + parsed.Title
+			}
+			p.mu.Lock()
+			p.activeAlerts[key] = parsed
+			p.mu.Unlock()
+		}
+		return nil, nil
+	case "BusStopArrival":
+		p.recordArrivalObservation(event.Payload, now)
+		p.maybeAutoRetrain(ctx, now)
+		return nil, nil
+	case "TrafficPollTrigger":
+		// handled below
+	default:
 		return nil, nil
 	}
 	p.shutdownMu.Lock()
@@ -201,6 +308,112 @@ func (p *TrafficGraphPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.M
 	tickCtx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
 	defer cancel()
 	return p.runTrafficCycle(tickCtx, ctx)
+}
+
+func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, now time.Time) {
+	if p.obsLogger == nil || len(payload) == 0 {
+		return
+	}
+	lineID, _ := payload["line_id"].(string)
+	stopID, _ := payload["stop_id"].(string)
+	lineID = strings.TrimSpace(lineID)
+	stopID = strings.TrimSpace(stopID)
+	if lineID == "" || stopID == "" {
+		return
+	}
+	var estArrive int
+	switch v := payload["estimate_arrive_sec"].(type) {
+	case float64:
+		estArrive = int(v)
+	case int:
+		estArrive = v
+	case int64:
+		estArrive = int(v)
+	}
+	if estArrive <= 0 {
+		return
+	}
+
+	p.mu.RLock()
+	pred, ok := p.latestPredByLine[strings.ToUpper(strings.TrimLeft(lineID, "0"))]
+	p.mu.RUnlock()
+	if !ok {
+		return
+	}
+	// Compare observed arrival horizon against scheduled baseline (capped to sane bounds)
+	obsDelay := estArrive - pred.ScheduledETASec
+	if obsDelay < 0 {
+		obsDelay = 0
+	}
+	if obsDelay > 3600 {
+		obsDelay = 3600
+	}
+	_ = p.obsLogger.Append(MLObservationRecord{
+		Timestamp:        now.Format(time.RFC3339),
+		LineID:           lineID,
+		StopID:           stopID,
+		Features:         pred.Features,
+		BPRDelaySec:      pred.BPRDelaySec,
+		ObservedDelaySec: obsDelay,
+		ResidualSec:      obsDelay - pred.BPRDelaySec,
+	})
+}
+
+func (p *TrafficGraphPlugin) maybeAutoRetrain(ctx *sdk.Context, now time.Time) {
+	if p.obsLogger == nil || strings.TrimSpace(p.mlModelPath) == "" {
+		return
+	}
+	obsCount := p.obsLogger.Count()
+	if obsCount < p.retrainMinObs {
+		return
+	}
+	p.mu.RLock()
+	model := p.mlModel
+	lastAt := p.lastRetrainAt
+	p.mu.RUnlock()
+
+	trainedReal := 0
+	if model != nil {
+		trainedReal = model.NumRealSamples
+	}
+	growth := obsCount - trainedReal
+	graduatingFromBootstrap := obsCount >= MinRealObsForPureReal && trainedReal < MinRealObsForPureReal
+	if growth < p.retrainGrowthStep && !graduatingFromBootstrap {
+		return
+	}
+	if !lastAt.IsZero() && now.Sub(lastAt) < p.retrainCooldown {
+		return
+	}
+	if !p.retrainInFlight.CompareAndSwap(false, true) {
+		return
+	}
+
+	obsPath := p.obsLogger.Path()
+	modelPath := p.mlModelPath
+	p.bgWG.Add(1)
+	go func() {
+		defer p.bgWG.Done()
+		defer p.retrainInFlight.Store(false)
+
+		trained, err := TrainAndSaveDelayMLModel(obsPath, modelPath, time.Now().UTC())
+		if err != nil {
+			if ctx != nil && ctx.Logger() != nil {
+				ctx.Logger().Printf("[bindu-traffic-graph-plugin] auto-retrain warning: %v", err)
+			}
+			return
+		}
+		p.mu.Lock()
+		p.mlModel = trained
+		p.lastRetrainAt = time.Now().UTC()
+		if st, statErr := os.Stat(filepath.Clean(modelPath)); statErr == nil {
+			p.mlModelModTime = st.ModTime()
+		}
+		p.mu.Unlock()
+		if ctx != nil && ctx.Logger() != nil {
+			ctx.Logger().Printf("[bindu-traffic-graph-plugin] auto-retrained pure-Go ML model %s (real_obs=%d, total_samples=%d, val_mae=%.1fs)",
+				trained.ModelVersion, trained.NumRealSamples, trained.NumSamples, trained.ValMAESec)
+		}
+	}()
 }
 
 func (p *TrafficGraphPlugin) fetchBytes(ctx context.Context, rawURL string) ([]byte, error) {
@@ -242,9 +455,25 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 		}
 	}
 
+	mlModel := p.ensureMLModelLoaded(sdkCtx)
 	now := time.Now().UTC()
+	p.maybeAutoRetrain(sdkCtx, now)
 	p.mu.Lock()
-	res := eng.EvaluateCycle(readings, incidents, p.prevCarga, p.prevIncident, now)
+	var activeAlerts []ParsedTransitAlert
+	for k, al := range p.activeAlerts {
+		if !al.ExpiresAt.IsZero() && now.After(al.ExpiresAt) {
+			delete(p.activeAlerts, k)
+			continue
+		}
+		activeAlerts = append(activeAlerts, al)
+	}
+	res := eng.EvaluateCycleWithAlertsAndML(readings, incidents, activeAlerts, mlModel, p.prevCarga, p.prevIncident, now)
+	for _, pr := range res.Predictions {
+		key := strings.ToUpper(strings.TrimLeft(pr.LineID, "0"))
+		if cur, exists := p.latestPredByLine[key]; !exists || pr.PredictedDelaySec > cur.PredictedDelaySec {
+			p.latestPredByLine[key] = pr
+		}
+	}
 	p.mu.Unlock()
 
 	cycleID := now.Format("20060102-1504")
@@ -296,31 +525,62 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 	}
 	for _, pr := range preds {
 		bnJSON, _ := json.Marshal(pr.BottleneckEdges)
+		streetsJSON, _ := json.Marshal(pr.MatchedStreets)
 		out = append(out, sdk.Message{
 			Type: "BusDelayPrediction",
 			Payload: map[string]any{
-				"$group":                "madrid-transit",
-				"$producer":             pr.BusID,
-				"$when":                 now.Format(time.RFC3339),
-				"$where":                map[string]any{"locagram": fmt.Sprintf("/es/madrid/line/%s", pr.LineLabel)},
-				"line_id":               pr.LineID,
-				"line_label":            pr.LineLabel,
-				"direction":             pr.Direction,
-				"bus_id":                pr.BusID,
-				"current_edge_id":       pr.CurrentEdgeID,
-				"target_stop_id":        pr.TargetStopID,
-				"target_stop_name":      pr.TargetStopName,
-				"scheduled_eta_sec":     pr.ScheduledETASec,
-				"predicted_eta_sec":     pr.PredictedETASec,
-				"predicted_delay_sec":   pr.PredictedDelaySec,
-				"bottleneck_edges":      string(bnJSON),
-				"affected_by_incident":  pr.AffectedByIncident,
-				"bus_lane_coverage_pct": pr.BusLaneCoveragePct,
+				"$group":                 "madrid-transit",
+				"$producer":              pr.BusID,
+				"$when":                  now.Format(time.RFC3339),
+				"$where":                 map[string]any{"locagram": fmt.Sprintf("/es/madrid/line/%s", locagramLineSegment(pr.LineLabel, pr.LineID))},
+				"line_id":                pr.LineID,
+				"line_label":             pr.LineLabel,
+				"direction":              pr.Direction,
+				"bus_id":                 pr.BusID,
+				"current_edge_id":        pr.CurrentEdgeID,
+				"target_stop_id":         pr.TargetStopID,
+				"target_stop_name":       pr.TargetStopName,
+				"scheduled_eta_sec":      pr.ScheduledETASec,
+				"predicted_eta_sec":      pr.PredictedETASec,
+				"predicted_delay_sec":    pr.PredictedDelaySec,
+				"bpr_delay_sec":          pr.BPRDelaySec,
+				"predicted_delay_p90_sec": pr.PredictedDelayP90Sec,
+				"ml_confidence":          pr.MLConfidence,
+				"ml_model_version":       pr.MLModelVersion,
+				"alert_category":         pr.AlertCategory,
+				"alert_active_now":       pr.AlertActiveNow,
+				"matched_streets":        string(streetsJSON),
+				"prediction_explanation": pr.PredictionExplanation,
+				"bottleneck_edges":       string(bnJSON),
+				"affected_by_incident":   pr.AffectedByIncident,
+				"bus_lane_coverage_pct":  pr.BusLaneCoveragePct,
 			},
 		})
 	}
 
 	return out, nil
+}
+
+func locagramLineSegment(label, id string) string {
+	raw := strings.TrimSpace(label)
+	if raw == "" {
+		raw = strings.TrimSpace(id)
+	}
+	raw = strings.ToLower(raw)
+	var b strings.Builder
+	b.WriteByte('l')
+	prevDash := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			b.WriteByte(c)
+			prevDash = false
+		} else if !prevDash && b.Len() > 1 {
+			b.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.TrimRight(b.String(), "-")
 }
 
 func main() {

@@ -4,7 +4,9 @@
   "version": "1.0.0",
   "runtime": "bpr",
   "in": [
-    "TrafficPollTrigger"
+    "TrafficPollTrigger",
+    "TransitAlertEvent",
+    "BusStopArrival"
   ],
   "out": [
     "TrafficSensorSnapshot",

@@ -1127,6 +1127,54 @@
           "type": "number",
           "required": true,
           "description": "Fraction [0..1] of corridor edges with dedicated bus lane."
+        },
+        {
+          "name": "bpr_delay_sec",
+          "type": "number",
+          "required": false,
+          "description": "Baseline BPR delay in seconds before ML adjustment."
+        },
+        {
+          "name": "predicted_delay_p90_sec",
+          "type": "integer",
+          "required": false,
+          "description": "90th percentile predicted delay in seconds."
+        },
+        {
+          "name": "ml_confidence",
+          "type": "number",
+          "required": false,
+          "description": "ML model confidence score [0..1]."
+        },
+        {
+          "name": "ml_model_version",
+          "type": "string",
+          "required": false,
+          "description": "Identifier of the GBDT delay prediction model."
+        },
+        {
+          "name": "alert_category",
+          "type": "string",
+          "required": false,
+          "description": "Matched EMT TransitAlertEvent category (e.g. MANIFESTACION, ACTO_RELIGIOSO, CORTE_CALLE)."
+        },
+        {
+          "name": "alert_active_now",
+          "type": "boolean",
+          "required": false,
+          "description": "True if a matched EMT service alert is currently active."
+        },
+        {
+          "name": "matched_streets",
+          "type": "string",
+          "required": false,
+          "description": "Comma-separated street/zone names matched between alert text and route corridors."
+        },
+        {
+          "name": "prediction_explanation",
+          "type": "string",
+          "required": false,
+          "description": "Human-readable explanation of traffic, incident, and alert factors driving the delay prediction."
         }
       ]
     },
@@ -1213,6 +1261,24 @@
           "type": "string",
           "required": true,
           "description": "Human-readable operational summary."
+        },
+        {
+          "name": "ml_confidence",
+          "type": "number",
+          "required": false,
+          "description": "ML model confidence score [0..1]."
+        },
+        {
+          "name": "alert_category",
+          "type": "string",
+          "required": false,
+          "description": "Matched EMT TransitAlertEvent category."
+        },
+        {
+          "name": "prediction_explanation",
+          "type": "string",
+          "required": false,
+          "description": "Explanation of traffic, incident, and alert factors driving the alert."
         },
         {
           "name": "created_at",

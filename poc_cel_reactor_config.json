@@ -95,7 +95,7 @@
         "reactor_id": "madridbus-traffic-delay-alert",
         "input_message_type": "BusDelayPrediction",
         "cron": "",
-        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 300 && has(payload.bus_lane_coverage_pct) && double(payload.bus_lane_coverage_pct) < 0.5",
+        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 300 && ((has(payload.bus_lane_coverage_pct) && double(payload.bus_lane_coverage_pct) < 0.5) || (has(payload.affected_by_incident) && bool(payload.affected_by_incident)))",
         "context_query": "",
         "output_message_type": "BusDelayAlert",
         "transformation_expression": {
@@ -110,7 +110,10 @@
           "affected_by_incident": "has(payload.affected_by_incident) ? bool(payload.affected_by_incident) : false",
           "severity": "int(payload.predicted_delay_sec) >= 480 ? 'CRITICAL' : 'WARNING'",
           "requires_semantic_ai": "int(payload.predicted_delay_sec) >= 480 && has(payload.affected_by_incident) && bool(payload.affected_by_incident)",
-          "summary": "'Line ' + (has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)) + ' predicted delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min toward stop ' + string(payload.target_stop_id)",
+          "ml_confidence": "has(payload.ml_confidence) ? double(payload.ml_confidence) : 0.0",
+          "alert_category": "has(payload.alert_category) ? string(payload.alert_category) : 'NONE'",
+          "prediction_explanation": "has(payload.prediction_explanation) ? string(payload.prediction_explanation) : ''",
+          "summary": "'Line ' + (has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)) + ' predicted delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min toward stop ' + string(payload.target_stop_id) + (has(payload.prediction_explanation) && string(payload.prediction_explanation) != '' ? ' · ' + string(payload.prediction_explanation) : '')",
           "created_at": "now()"
         }
       },
@@ -133,7 +136,10 @@
           "affected_by_incident": "true",
           "severity": "'CRITICAL'",
           "requires_semantic_ai": "true",
-          "summary": "'Severe incident-linked delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min on Line ' + string(payload.line_id) + ' (semantic correlation eligible)'",
+          "ml_confidence": "has(payload.ml_confidence) ? double(payload.ml_confidence) : 0.0",
+          "alert_category": "has(payload.alert_category) ? string(payload.alert_category) : 'NONE'",
+          "prediction_explanation": "has(payload.prediction_explanation) ? string(payload.prediction_explanation) : ''",
+          "summary": "'Severe incident-linked delay +' + string(int(payload.predicted_delay_sec) / 60) + ' min on Line ' + string(payload.line_id) + (has(payload.prediction_explanation) && string(payload.prediction_explanation) != '' ? ' · ' + string(payload.prediction_explanation) : ' (semantic correlation eligible)')",
           "created_at": "now()"
         }
       }
