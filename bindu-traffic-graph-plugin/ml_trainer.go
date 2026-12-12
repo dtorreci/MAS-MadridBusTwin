@@ -171,12 +171,22 @@ func loadRealObservationSamples(obsPath string) ([]mlSample, error) {
 		if rec.ObsVersion < CurrentObsVersion {
 			continue
 		}
+		if rec.Features.RouteT0Sec <= 0 || math.IsNaN(rec.Features.RouteT0Sec) {
+			continue
+		}
 		res := float64(rec.ResidualSec)
 		if res < -600 {
 			res = -600
 		}
 		if res > 1800 {
 			res = 1800
+		}
+		rate := res / rec.Features.RouteT0Sec
+		if rate < -0.5 {
+			rate = -0.5
+		}
+		if rate > 2.0 {
+			rate = 2.0
 		}
 		if rec.Features.RouteAvgDwellSec <= 0 || math.IsNaN(rec.Features.RouteAvgDwellSec) {
 			rec.Features.RouteAvgDwellSec = DefaultDwellSec
@@ -186,7 +196,7 @@ func loadRealObservationSamples(obsPath string) ([]mlSample, error) {
 		}
 		out = append(out, mlSample{
 			X: rec.Features.Vector(),
-			Y: res,
+			Y: rate,
 		})
 	}
 	return out, sc.Err()
@@ -313,7 +323,7 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 			RouteAvgDwellSec:   routeAvgDwell,
 			DailyAvgDwellSec:   dailyAvgDwell,
 		}
-		out = append(out, mlSample{X: feat.Vector(), Y: residual})
+		out = append(out, mlSample{X: feat.Vector(), Y: residual / math.Max(1.0, routeT0)})
 	}
 	return out
 }
@@ -361,31 +371,34 @@ func trainGBDTModel(train, val []mlSample, numReal int, trainingPhase, mode stri
 
 	trainedAtStr := now.UTC().Format(time.RFC3339)
 	model := &DelayMLModel{
-		ModelVersion:   fmt.Sprintf("gbdt-madrid-v2-%s", mode),
+		ModelVersion:   fmt.Sprintf("gbdt-madrid-v3-%s", mode),
 		TrainedAt:      trainedAtStr,
 		NumSamples:     len(train) + len(val),
 		NumRealSamples: numReal,
 		FeatureNames:   append([]string(nil), DelayMLFeatureNames...),
-		BaseScore:      round2(baseScore),
+		BaseScore:      math.Round(baseScore*1e6) / 1e6,
 		LearningRate:   DefaultTrainLR,
 		Trees:          trees,
 	}
 
-	// Evaluate BPR-only vs GBDT on the exact same validation set.
-	// Note: s.Y = observed_delay - bpr_delay, so BPR-only error is s.Y (residual=0).
+	// Evaluate BPR-only vs GBDT on the exact same validation set (scaled back to seconds).
+	// Note: s.Y = (observed_delay - bpr_delay) / route_t0_sec, so BPR-only error is actualSec.
 	var bprAbsSum, bprSqSum float64
 	var gbdtAbsSum, gbdtSqSum float64
 	for _, s := range val {
-		bprAbsSum += math.Abs(s.Y)
-		bprSqSum += s.Y * s.Y
+		scale := math.Max(1.0, s.X[1])
+		actualSec := s.Y * scale
+		bprAbsSum += math.Abs(actualSec)
+		bprSqSum += actualSec * actualSec
 
 		p := model.BaseScore
 		for _, t := range model.Trees {
 			p += model.LearningRate * model.evalTree(t, s.X)
 		}
-		err := s.Y - p
-		gbdtAbsSum += math.Abs(err)
-		gbdtSqSum += err * err
+		predSec := p * scale
+		errSec := actualSec - predSec
+		gbdtAbsSum += math.Abs(errSec)
+		gbdtSqSum += errSec * errSec
 	}
 	nVal := float64(len(val))
 	bprMAE := bprAbsSum / nVal

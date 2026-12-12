@@ -564,8 +564,8 @@ func TestBootstrapModelCargaSensitivity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TrainAndSaveDelayMLModel: %v", err)
 	}
-	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v2-") {
-		t.Fatalf("expected gbdt-madrid-v2 prefix, got %q", m.ModelVersion)
+	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v3-") {
+		t.Fatalf("expected gbdt-madrid-v3 prefix, got %q", m.ModelVersion)
 	}
 
 	cargas := []float64{5, 20, 50, 90}
@@ -718,5 +718,77 @@ func TestObservationLabelQualityGuards(t *testing.T) {
 	}
 	if rec.BPRDelaySec != 30 || rec.Features.BPRDelaySec != 30 || rec.Features.RouteT0Sec != 240 {
 		t.Fatalf("expected segment-scaled BPR=30 and RouteT0=240, got bpr=%d feat_bpr=%.0f feat_t0=%.0f", rec.BPRDelaySec, rec.Features.BPRDelaySec, rec.Features.RouteT0Sec)
+	}
+}
+
+func TestRateNormalizedSegmentToCorridorScaling(t *testing.T) {
+	tmpDir := t.TempDir()
+	obsPath := filepath.Join(tmpDir, "ml_observations.jsonl")
+	modelPath := filepath.Join(tmpDir, "delay_ml_model.json")
+
+	logger := NewMLObservationLogger(obsPath)
+	baseTS := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+
+	// Legacy v2 observations (obs_version: 2) must be ignored in v3.
+	for i := 0; i < 30; i++ {
+		_ = logger.Append(MLObservationRecord{
+			ObsVersion:  2,
+			Timestamp:   baseTS.Add(time.Duration(i) * time.Second).Format(time.RFC3339),
+			LineID:      "027",
+			StopID:      "72",
+			Features:    DelayMLFeatures{RouteT0Sec: 300, MeanCarga: 50},
+			ResidualSec: -300,
+		})
+	}
+	if cnt := logger.Count(); cnt != 0 {
+		t.Fatalf("expected v2 observations to be ignored under v3, got %d", cnt)
+	}
+
+	// 220 segment observations: 300s scheduled segment with 20% delay (60s residual, 0 BPR).
+	for i := 0; i < MinRealObsForPureReal+20; i++ {
+		if err := logger.Append(MLObservationRecord{
+			ObsVersion: CurrentObsVersion,
+			Timestamp:  baseTS.Add(time.Duration(i+30) * time.Minute).Format(time.RFC3339),
+			LineID:     "027",
+			StopID:     "65",
+			Features: DelayMLFeatures{
+				BPRDelaySec:       0,
+				RouteT0Sec:        300,
+				MeanCarga:         45,
+				P90Carga:          60,
+				MaxCarga:          70,
+				RingCarga:         45,
+				RouteAvgDwellSec:  25,
+				DailyAvgDwellSec:  25,
+			},
+			BPRDelaySec:      0,
+			ObservedDelaySec: 60,
+			ResidualSec:      60,
+		}); err != nil {
+			t.Fatalf("append obs %d: %v", i, err)
+		}
+	}
+
+	m, err := TrainAndSaveDelayMLModel(obsPath, modelPath, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("TrainAndSaveDelayMLModel: %v", err)
+	}
+	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v3-real-obs-") || m.LastMetrics == nil || m.LastMetrics.TrainingPhase != "pure_real" {
+		t.Fatalf("expected gbdt-madrid-v3-real-obs-* (pure_real), got version=%q metrics=%+v", m.ModelVersion, m.LastMetrics)
+	}
+
+	// Predicting on a 2400s corridor with the same traffic regime should scale 20% -> ~480s.
+	pred := PredictDelay(m, DelayMLFeatures{
+		BPRDelaySec:      0,
+		RouteT0Sec:       2400,
+		MeanCarga:        45,
+		P90Carga:         60,
+		MaxCarga:         70,
+		RingCarga:        45,
+		RouteAvgDwellSec: 25,
+		DailyAvgDwellSec: 25,
+	}, AlertMatchResult{})
+	if pred.ResidualSec < 450 || pred.ResidualSec > 510 {
+		t.Fatalf("expected 20%% rate on 2400s corridor to predict ~480s residual, got %ds", pred.ResidualSec)
 	}
 }

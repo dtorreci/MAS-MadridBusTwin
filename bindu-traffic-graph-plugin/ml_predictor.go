@@ -117,8 +117,8 @@ func LoadDelayMLModel(path string) (*DelayMLModel, error) {
 	if len(m.FeatureNames) != len(DelayMLFeatureNames) {
 		return nil, fmt.Errorf("delay_ml_model schema mismatch: got %d features, expected %d", len(m.FeatureNames), len(DelayMLFeatureNames))
 	}
-	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v2-") {
-		return nil, fmt.Errorf("delay_ml_model version %q requires migration to gbdt-madrid-v2", m.ModelVersion)
+	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v3-") {
+		return nil, fmt.Errorf("delay_ml_model version %q requires migration to gbdt-madrid-v3", m.ModelVersion)
 	}
 	if m.LearningRate <= 0 {
 		m.LearningRate = 0.1
@@ -160,10 +160,11 @@ func PredictDelay(m *DelayMLModel, f DelayMLFeatures, alertMatch AlertMatchResul
 
 	if m != nil && len(m.Trees) > 0 {
 		vec := f.Vector()
-		residual = m.BaseScore
+		rate := m.BaseScore
 		for _, tr := range m.Trees {
-			residual += m.LearningRate * m.evalTree(tr, vec)
+			rate += m.LearningRate * m.evalTree(tr, vec)
 		}
+		residual = rate * math.Max(1.0, f.RouteT0Sec)
 		version = m.ModelVersion
 		stdSec = m.ResidualStdSec
 	} else {
@@ -279,7 +280,7 @@ func percentile90(vals []float64) float64 {
 
 // CurrentObsVersion is incremented whenever observation labeling semantics change,
 // ensuring legacy observations on disk are ignored during retraining.
-const CurrentObsVersion = 2
+const CurrentObsVersion = 3
 
 // MLObservationRecord stores a labeled feature vector for continuous offline/periodic retraining.
 type MLObservationRecord struct {
@@ -384,7 +385,9 @@ func (l *MLObservationLogger) Append(rec MLObservationRecord) error {
 	if _, err = f.Write(append(b, '\n')); err != nil {
 		return err
 	}
-	l.count++
+	if rec.ObsVersion >= CurrentObsVersion {
+		l.count++
+	}
 	return nil
 }
 
