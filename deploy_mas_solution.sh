@@ -202,7 +202,7 @@ echo "  • 0d. Validating Level 2 REST Reactors (poc_rest_reactor_config.json).
   --base-dir "${SANDBOX_DIR}" \
   --file "${SCRIPT_DIR}/poc_rest_reactor_config.json"
 
-echo "  • 0e. Validating Level 2 Dashboards (poc_dashboards.json — 6 views)..."
+echo "  • 0e. Validating Level 2 Dashboards (poc_dashboards.json — 7 views)..."
 "${STUDIO_BIN}" dashboard validate \
   --base-dir "${SANDBOX_DIR}" \
   --file "${SCRIPT_DIR}/poc_dashboards.json"
@@ -328,5 +328,5 @@ echo "  • Cleaning up legacy madridbus-vehicle-geolocagram reactor (now derefe
 "${STUDIO_BIN}" cel-reactor delete --node root --reactor madridbus-vehicle-geolocagram --yes "${AUTH_FLAGS[@]}" || true
 
 echo "================================================================="
-echo "DEPLOYMENT COMPLETED: madrid-bus-twin-mas v1.2.0"
+echo "DEPLOYMENT COMPLETED: madrid-bus-twin-mas v1.3.0"
 echo "================================================================="

@@ -59,7 +59,7 @@ flowchart LR
 
     subgraph CORE["Bindu Core Fabric (v0.52.520)"]
         MQTT["MQTTS (8883) / WSS (8084)\n& SQLite Bounded Ledger"]
-        CEL["6 Google CEL Reactors\n(Materializers, Cooldowns, Alerts)"]
+        CEL["7 Google CEL Reactors\n(Materializers, Cooldowns, Alerts)"]
         REST["2 REST Reactors\n(EMT Login + Stop Arrivals)"]
         VAULT["Encrypted Secrets Vault\n(EMT_EMAIL, EMT_PASSWORD)"]
     end
@@ -153,17 +153,18 @@ flowchart LR
 
 Implemented entirely in pure Go (`ml_predictor.go`, `ml_trainer.go`, `alert_fusion.go`):
 
-- **17-Feature Vector (`DelayMLFeatures`):**
+- **19-Feature Vector (`DelayMLFeatures`):**
   - *Traffic & Corridor Physics (9):* `bpr_delay_sec`, `route_t0_sec`, `mean_carga`, `p90_carga`, `max_carga`, `ring_carga`, `delta_carga_15m`, `bus_lane_coverage`, `informo_incident_pct`.
   - *EMT Alert NLP Fusion (5):* `has_emt_alert`, `emt_alert_impact`, `emt_alert_active_now`, `emt_alert_lines_norm`, `emt_alert_stop_match`.
   - *Temporal Cyclical (3):* `hour_sin`, `hour_cos`, `is_weekend`.
+  - *Observed Stop Dwell (2):* `route_avg_dwell_sec`, `daily_avg_dwell_sec`.
 - **Spanish NLP Alert Classifier (`alert_fusion.go`):**
   - Normalizes Spanish diacritics and extracts affected line tokens, time windows (`de HH:MM a HH:MM`), and street/plaza/avenue tokens from `TransitAlertEvent`.
   - Categorizes alerts with calibrated impact weights: `manifestacion` (`1.00`), `acto_religioso` (`0.90`), `corte_obras` (`0.85`), `evento_deportivo` (`0.80`), `incidente` (`0.75`), `evento_sociocultural` (`0.70`), `desvio` (`0.65`), `otro` (`0.40`).
 - **GBDT Training & Continuous Auto-Retraining (`ml_trainer.go`, `main.go`):**
-  - Trains an ensemble of **`35` regression trees** (`max_depth = 4`, `learning_rate = 0.08`, `min_samples_leaf = 12`, `subsample = 0.85`) predicting residual delay over the BPR physical baseline.
-  - **Cold-start & Transition:** Uses `1,400` domain-calibrated Madrid bootstrap prior samples when real observations `< 200` (upweighting real samples 2×), then switches to pure real observations (`<= 12,000` sliding window) once `>= 200` real samples are collected.
-  - **Background Auto-Retrain Loop:** Logs live `BusStopArrival` ground-truth observations to `ml_observations.jsonl` (auto-rotated at `32 MB`). Triggers non-blocking background retraining when `num_real >= 50`, growth `>= 100` new observations, and `10 min` cooldown has elapsed, writing `delay_ml_model.json` atomically.
+  - Trains an ensemble of **`35` regression trees** (`max_depth = 4`, `learning_rate = 0.08`, `min_samples_leaf = 12`, `subsample = 0.85`, model version `gbdt-madrid-v2-*`) predicting residual delay over the BPR physical baseline.
+  - **Cold-start & Transition:** Uses `1,400` domain-calibrated Madrid bootstrap prior samples (`carga` in `0–100` matching production Informo scale) when real observations `< 200` (upweighting real samples 2×), then switches to pure real observations (`<= 12,000` sliding window) once `>= 200` real samples are collected. Legacy `v1` models on disk auto-migrate atomically on load.
+  - **Background Auto-Retrain Loop:** Logs live `LIVE_EMT_API` stop-to-stop `BusStopArrival` ground-truth delay observations (ignoring `GTFS_SCHEDULE_TWIN` synthetic ticks) to `ml_observations.jsonl` (auto-rotated at `32 MB`). Triggers non-blocking background retraining when `num_real >= 50`, growth `>= 100` new observations, and `10 min` cooldown has elapsed, writing `delay_ml_model.json` atomically.
   - Emits `BusDelayPrediction` (with `predicted_delay_sec`, `predicted_delay_p90_sec`, `ml_confidence`, `ml_model_version`, `alert_category`, `matched_streets`, and human-readable `prediction_explanation`).
 
 ---

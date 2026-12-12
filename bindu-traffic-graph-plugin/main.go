@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,11 @@ const (
 	RetrainObsGrowthStep   = 100
 	RetrainMinCooldown     = 10 * time.Minute
 )
+
+type vehicleStopMark struct {
+	StopID     string
+	ObservedAt time.Time
+}
 
 type TrafficGraphPlugin struct {
 	graphPath    string
@@ -55,6 +61,7 @@ type TrafficGraphPlugin struct {
 	prevIncident     map[string]bool
 	activeAlerts     map[string]ParsedTransitAlert
 	latestPredByLine map[string]BusDelayPredictionItem
+	vehicleMarks     map[string]vehicleStopMark
 
 	shutdownMu sync.Mutex
 	lifeCtx    context.Context
@@ -103,6 +110,7 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 		prevIncident:     make(map[string]bool),
 		activeAlerts:     make(map[string]ParsedTransitAlert),
 		latestPredByLine: make(map[string]BusDelayPredictionItem),
+		vehicleMarks:     make(map[string]vehicleStopMark),
 		lifeCtx:          lifeCtx,
 		lifeCancel:       lifeCancel,
 	}
@@ -333,42 +341,95 @@ func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, no
 	if p.obsLogger == nil || len(payload) == 0 {
 		return
 	}
-	lineID, _ := payload["line_id"].(string)
-	stopID, _ := payload["stop_id"].(string)
-	lineID = strings.TrimSpace(lineID)
-	stopID = strings.TrimSpace(stopID)
-	if lineID == "" || stopID == "" {
+	src, _ := payload["telemetry_source"].(string)
+	if strings.EqualFold(strings.TrimSpace(src), "GTFS_SCHEDULE_TWIN") {
 		return
 	}
-	var estArrive int
-	switch v := payload["estimate_arrive_sec"].(type) {
-	case float64:
-		estArrive = int(v)
-	case int:
-		estArrive = v
-	case int64:
-		estArrive = int(v)
+	lineID, _ := payload["line_id"].(string)
+	stopID, _ := payload["stop_id"].(string)
+	vehID, _ := payload["vehicle_id"].(string)
+	lineID = strings.TrimSpace(lineID)
+	stopID = strings.TrimSpace(stopID)
+	vehID = strings.TrimSpace(vehID)
+	if lineID == "" || stopID == "" || vehID == "" {
+		return
 	}
-	if estArrive <= 0 {
+	estArrive := payloadInt(payload["estimate_arrive_sec"])
+	distM := payloadInt(payload["distance_bus_m"])
+	// Only mark an arrival when the vehicle is actually arriving at or dwelling at the stop.
+	if estArrive > 45 && (distM <= 0 || distM > 150) {
+		return
+	}
+	obsTime := now
+	if tsStr, _ := payload["updated_at"].(string); strings.TrimSpace(tsStr) != "" {
+		if parsedTS, err := time.Parse(time.RFC3339, strings.TrimSpace(tsStr)); err == nil {
+			obsTime = parsedTS.UTC()
+		}
+	}
+
+	normLine := strings.ToUpper(strings.TrimLeft(lineID, "0"))
+	markKey := normLine + "|" + vehID
+
+	p.mu.Lock()
+	pred, hasPred := p.latestPredByLine[normLine]
+	eng := p.engine
+	if p.vehicleMarks == nil {
+		p.vehicleMarks = make(map[string]vehicleStopMark)
+	}
+	prev, hasPrev := p.vehicleMarks[markKey]
+	if !hasPrev {
+		p.vehicleMarks[markKey] = vehicleStopMark{StopID: stopID, ObservedAt: obsTime}
+		if len(p.vehicleMarks) > 5000 {
+			cutoff := obsTime.Add(-2 * time.Hour)
+			for k, v := range p.vehicleMarks {
+				if v.ObservedAt.Before(cutoff) {
+					delete(p.vehicleMarks, k)
+				}
+			}
+		}
+		p.mu.Unlock()
+		return
+	}
+	if prev.StopID == stopID {
+		if obsTime.Sub(prev.ObservedAt) > 10*time.Minute {
+			p.vehicleMarks[markKey] = vehicleStopMark{StopID: stopID, ObservedAt: obsTime}
+		}
+		p.mu.Unlock()
+		return
+	}
+	// Advance the vehicle's stop mark to the current stop for subsequent segments.
+	p.vehicleMarks[markKey] = vehicleStopMark{StopID: stopID, ObservedAt: obsTime}
+	p.mu.Unlock()
+
+	if !hasPred || eng == nil {
+		return
+	}
+	schedSegSec, okSched := scheduledSegmentSec(eng.Artifact.Routes, normLine, prev.StopID, stopID)
+	if !okSched || schedSegSec < 60 {
+		return
+	}
+	actualSec := int(math.Round(obsTime.Sub(prev.ObservedAt).Seconds()))
+	if actualSec < schedSegSec/3 || actualSec > schedSegSec*5 || actualSec > 7200 {
 		return
 	}
 
-	p.mu.RLock()
-	pred, ok := p.latestPredByLine[strings.ToUpper(strings.TrimLeft(lineID, "0"))]
-	p.mu.RUnlock()
-	if !ok {
-		return
+	segDelay := float64(actualSec - schedSegSec)
+	scale := 1.0
+	if pred.ScheduledETASec > schedSegSec {
+		scale = float64(pred.ScheduledETASec) / float64(schedSegSec)
+		if scale > 4.0 {
+			scale = 4.0
+		}
 	}
-	// Compare observed arrival horizon against scheduled baseline (capped to sane bounds)
-	obsDelay := estArrive - pred.ScheduledETASec
-	if obsDelay < 0 {
-		obsDelay = 0
+	obsDelay := int(math.Round(segDelay * scale))
+	if obsDelay < -180 {
+		obsDelay = -180
 	}
 	if obsDelay > 3600 {
 		obsDelay = 3600
 	}
 	_ = p.obsLogger.Append(MLObservationRecord{
-		Timestamp:        now.Format(time.RFC3339),
+		Timestamp:        obsTime.Format(time.RFC3339),
 		LineID:           lineID,
 		StopID:           stopID,
 		Features:         pred.Features,
@@ -376,6 +437,51 @@ func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, no
 		ObservedDelaySec: obsDelay,
 		ResidualSec:      obsDelay - pred.BPRDelaySec,
 	})
+}
+
+func payloadInt(raw any) int {
+	switch v := raw.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func scheduledSegmentSec(routes []RouteSequence, normLine, fromStopID, toStopID string) (int, bool) {
+	for _, r := range routes {
+		rNorm := strings.ToUpper(strings.TrimLeft(strings.TrimSpace(r.LineLabel), "0"))
+		if rNorm == "" {
+			rNorm = strings.ToUpper(strings.TrimLeft(strings.TrimSpace(r.LineID), "0"))
+		}
+		if rNorm != normLine {
+			continue
+		}
+		idxA := -1
+		for i, st := range r.Stops {
+			if st.StopID == fromStopID {
+				idxA = i
+				break
+			}
+		}
+		if idxA < 0 {
+			continue
+		}
+		for j := idxA + 1; j < len(r.Stops); j++ {
+			if r.Stops[j].StopID == toStopID {
+				diff := r.Stops[j].ScheduledSec - r.Stops[idxA].ScheduledSec
+				if diff > 0 {
+					return diff, true
+				}
+				return 0, false
+			}
+		}
+	}
+	return 0, false
 }
 
 func (p *TrafficGraphPlugin) maybeAutoRetrain(ctx *sdk.Context, now time.Time) {

@@ -195,11 +195,12 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 
 	for i := 0; i < n; i++ {
 		routeT0 := 600.0 + rng.Float64()*1800.0
-		meanCarga := clamp01(0.15 + rng.Float64()*0.80)
-		p90Carga := clamp01(meanCarga + rng.Float64()*0.25)
-		maxCarga := clamp01(p90Carga + rng.Float64()*0.18)
-		ringCarga := clamp01(meanCarga*(0.65+0.55*rng.Float64()) + rng.NormFloat64()*0.06)
-		deltaCarga := math.Max(-0.3, math.Min(0.4, rng.NormFloat64()*0.08))
+		// Production features (graph_engine.go) emit carga in [0, 100] and delta_carga_15m in [-100, 100].
+		meanCarga := round1(math.Max(0, math.Min(100, 15.0+rng.Float64()*80.0)))
+		p90Carga := round1(math.Max(0, math.Min(100, meanCarga+rng.Float64()*25.0)))
+		maxCarga := round1(math.Max(0, math.Min(100, p90Carga+rng.Float64()*18.0)))
+		ringCarga := round1(math.Max(0, math.Min(100, meanCarga*(0.65+0.55*rng.Float64())+rng.NormFloat64()*6.0)))
+		deltaCarga := round2(math.Max(-30.0, math.Min(40.0, rng.NormFloat64()*8.0)))
 		busLane := clamp01(rng.Float64() * 0.85)
 		informoInc := 0.0
 		if rng.Float64() < 0.25 {
@@ -232,7 +233,7 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 			isWeekend = 1.0
 		}
 
-		bprDelay := routeT0 * 0.35 * math.Pow(meanCarga, 2.2) * (1.0 - 0.55*busLane)
+		bprDelay := routeT0 * 0.35 * math.Pow(meanCarga/100.0, 2.2) * (1.0 - 0.55*busLane)
 		if informoInc > 0.05 {
 			bprDelay += 110.0 * informoInc
 		}
@@ -259,7 +260,7 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 			if alertActive > 0 {
 				activeMult = 1.0
 			}
-			spillover := 1.0 + 0.55*ringCarga + 0.35*math.Max(0, deltaCarga)
+			spillover := 1.0 + 0.55*(ringCarga/100.0) + 0.35*math.Max(0, deltaCarga/100.0)
 			stopMult := 1.0
 			if stopMatch > 0 {
 				stopMult = 1.35
@@ -270,11 +271,11 @@ func generateBootstrapSamples(n int, seed int64) []mlSample {
 				residual += 140.0 * alertImpact
 			}
 		}
-		if deltaCarga > 0.08 {
-			residual += 260.0 * (deltaCarga - 0.08)
+		if deltaCarga > 8.0 {
+			residual += 2.6 * (deltaCarga - 8.0)
 		}
-		if ringCarga > 0.72 {
-			residual += 180.0 * (ringCarga - 0.72)
+		if ringCarga > 72.0 {
+			residual += 1.8 * (ringCarga - 72.0)
 		}
 		if routeAvgDwell > 25.0 {
 			residual += (routeAvgDwell - 25.0) * 1.8
@@ -357,7 +358,7 @@ func trainGBDTModel(train, val []mlSample, numReal int, trainingPhase, mode stri
 
 	trainedAtStr := now.UTC().Format(time.RFC3339)
 	model := &DelayMLModel{
-		ModelVersion:   fmt.Sprintf("gbdt-madrid-v1-%s", mode),
+		ModelVersion:   fmt.Sprintf("gbdt-madrid-v2-%s", mode),
 		TrainedAt:      trainedAtStr,
 		NumSamples:     len(train) + len(val),
 		NumRealSamples: numReal,

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -287,21 +290,79 @@ func TestTransitAlertFusionAndMLPrediction(t *testing.T) {
 		t.Fatalf("expected non-empty prediction_explanation")
 	}
 
-	// Simulate BusStopArrival observation logging
+	// Simulate GTFS_SCHEDULE_TWIN arrival (must be ignored for ML training)
+	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	_, err = p.OnEvent(nil, sdk.Event{
+		MessageType: "BusStopArrival",
+		Payload: map[string]any{
+			"line_id":             "027",
+			"stop_id":             "S1",
+			"vehicle_id":          "gtfs-trip-1",
+			"telemetry_source":    "GTFS_SCHEDULE_TWIN",
+			"estimate_arrive_sec": 10,
+			"updated_at":          t0.Format(time.RFC3339),
+		},
+	})
+	if err != nil {
+		t.Fatalf("BusStopArrival GTFS S1: %v", err)
+	}
 	_, err = p.OnEvent(nil, sdk.Event{
 		MessageType: "BusStopArrival",
 		Payload: map[string]any{
 			"line_id":             "027",
 			"stop_id":             "S2",
-			"estimate_arrive_sec": 780,
+			"vehicle_id":          "gtfs-trip-1",
+			"telemetry_source":    "GTFS_SCHEDULE_TWIN",
+			"estimate_arrive_sec": 10,
+			"updated_at":          t0.Add(420 * time.Second).Format(time.RFC3339),
 		},
 	})
 	if err != nil {
-		t.Fatalf("BusStopArrival OnEvent: %v", err)
+		t.Fatalf("BusStopArrival GTFS S2: %v", err)
+	}
+	if _, err := os.Stat(obsFile); err == nil {
+		t.Fatalf("expected GTFS_SCHEDULE_TWIN arrivals not to be logged to ml_observations.jsonl")
+	}
+
+	// Simulate LIVE_EMT_API stop-to-stop arrival observation (S1 -> S2: sched=300s, actual=420s => obsDelay=120s)
+	_, err = p.OnEvent(nil, sdk.Event{
+		MessageType: "BusStopArrival",
+		Payload: map[string]any{
+			"line_id":             "027",
+			"stop_id":             "S1",
+			"vehicle_id":          "emt-live-27-100",
+			"telemetry_source":    "LIVE_EMT_API",
+			"estimate_arrive_sec": 15,
+			"updated_at":          t0.Format(time.RFC3339),
+		},
+	})
+	if err != nil {
+		t.Fatalf("BusStopArrival S1: %v", err)
+	}
+	_, err = p.OnEvent(nil, sdk.Event{
+		MessageType: "BusStopArrival",
+		Payload: map[string]any{
+			"line_id":             "027",
+			"stop_id":             "S2",
+			"vehicle_id":          "emt-live-27-100",
+			"telemetry_source":    "LIVE_EMT_API",
+			"estimate_arrive_sec": 15,
+			"updated_at":          t0.Add(420 * time.Second).Format(time.RFC3339),
+		},
+	})
+	if err != nil {
+		t.Fatalf("BusStopArrival S2: %v", err)
 	}
 	obsRaw, err := os.ReadFile(obsFile)
 	if err != nil || len(obsRaw) == 0 {
 		t.Fatalf("expected ml_observations.jsonl to be written, err=%v", err)
+	}
+	var rec MLObservationRecord
+	if err := json.Unmarshal(bytes.TrimSpace(obsRaw), &rec); err != nil {
+		t.Fatalf("unmarshal observation: %v", err)
+	}
+	if rec.ObservedDelaySec != 120 {
+		t.Fatalf("expected stop-to-stop observed_delay_sec=120, got %d", rec.ObservedDelaySec)
 	}
 	_ = p.Shutdown(nil)
 }
@@ -329,32 +390,67 @@ func TestPureGoAutoRetrainOnObservationGrowth(t *testing.T) {
 	p.retrainCooldown = 0
 	p.mu.Lock()
 	p.mlModel = m0
+	p.engine = &TrafficEngine{
+		Artifact: TrafficGraphArtifact{
+			Routes: []RouteSequence{
+				{
+					LineID:    "027",
+					LineLabel: "27",
+					Stops: []RouteStopRef{
+						{StopID: "S1", ScheduledSec: 0},
+						{StopID: "S2", ScheduledSec: 300},
+					},
+				},
+			},
+		},
+	}
 	p.latestPredByLine["27"] = BusDelayPredictionItem{
 		LineID:          "027",
 		ScheduledETASec: 300,
 		BPRDelaySec:     60,
 		Features: DelayMLFeatures{
-			BPRDelaySec:   60,
-			RouteT0Sec:    900,
-			MeanCarga:     0.65,
-			HasEMTAlert:   1,
+			BPRDelaySec:    60,
+			RouteT0Sec:     900,
+			MeanCarga:      65.0,
+			HasEMTAlert:    1,
 			EMTAlertImpact: 0.85,
 		},
 	}
 	p.mu.Unlock()
 
-	// 3. Emit 25 BusStopArrival events via Bindu OnEvent to trigger observation-growth retraining
+	// 3. Emit 25 stop-to-stop BusStopArrival pairs via Bindu OnEvent to trigger observation-growth retraining
+	baseTS := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 25; i++ {
+		vehID := fmt.Sprintf("emt-live-27-%d", i)
+		tStart := baseTS.Add(time.Duration(i) * time.Minute)
+		tEnd := tStart.Add(time.Duration(390+(i%5)*30) * time.Second)
 		_, err := p.OnEvent(nil, sdk.Event{
 			MessageType: "BusStopArrival",
 			Payload: map[string]any{
 				"line_id":             "027",
-				"stop_id":             "S2",
-				"estimate_arrive_sec": 620 + (i%5)*30,
+				"stop_id":             "S1",
+				"vehicle_id":          vehID,
+				"telemetry_source":    "LIVE_EMT_API",
+				"estimate_arrive_sec": 10,
+				"updated_at":          tStart.Format(time.RFC3339),
 			},
 		})
 		if err != nil {
-			t.Fatalf("BusStopArrival %d: %v", i, err)
+			t.Fatalf("BusStopArrival S1 %d: %v", i, err)
+		}
+		_, err = p.OnEvent(nil, sdk.Event{
+			MessageType: "BusStopArrival",
+			Payload: map[string]any{
+				"line_id":             "027",
+				"stop_id":             "S2",
+				"vehicle_id":          vehID,
+				"telemetry_source":    "LIVE_EMT_API",
+				"estimate_arrive_sec": 10,
+				"updated_at":          tEnd.Format(time.RFC3339),
+			},
+		})
+		if err != nil {
+			t.Fatalf("BusStopArrival S2 %d: %v", i, err)
 		}
 	}
 
@@ -455,5 +551,44 @@ func TestDwellTimeCacheAndLegacy17FeatureMigration(t *testing.T) {
 	}
 	if hybridModel.LastMetrics.ValidationSamples != 12 {
 		t.Fatalf("expected 12 temporal hold-out val samples (20%% of 60), got %d", hybridModel.LastMetrics.ValidationSamples)
+	}
+}
+
+func TestBootstrapModelCargaSensitivity(t *testing.T) {
+	tmpDir := t.TempDir()
+	modelFile := filepath.Join(tmpDir, "delay_ml_model.json")
+	m, err := TrainAndSaveDelayMLModel("", modelFile, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("TrainAndSaveDelayMLModel: %v", err)
+	}
+	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v2-") {
+		t.Fatalf("expected gbdt-madrid-v2 prefix, got %q", m.ModelVersion)
+	}
+
+	cargas := []float64{5, 20, 50, 90}
+	residuals := make([]int, len(cargas))
+	for i, c := range cargas {
+		feats := DelayMLFeatures{
+			BPRDelaySec:      1500.0 * 0.35 * math.Pow(c/100.0, 2.2),
+			RouteT0Sec:       1500.0,
+			MeanCarga:        c,
+			P90Carga:         math.Min(100, c+12),
+			MaxCarga:         math.Min(100, c+20),
+			RingCarga:        c,
+			DeltaCarga15m:    15.0,
+			HasEMTAlert:      1,
+			EMTAlertImpact:   0.72,
+			EMTAlertActiveNow: 1,
+			RouteAvgDwellSec: 30,
+			DailyAvgDwellSec: 28,
+		}
+		out := PredictDelay(m, feats, AlertMatchResult{HasAlert: true, AlertActiveNow: true})
+		residuals[i] = out.ResidualSec
+	}
+	if residuals[0] == residuals[1] && residuals[1] == residuals[2] && residuals[2] == residuals[3] {
+		t.Fatalf("model residual is insensitive to carga [5,20,50,90]: %v", residuals)
+	}
+	if residuals[3] <= residuals[0] {
+		t.Fatalf("expected higher residual at carga=90 than carga=5, got %v", residuals)
 	}
 }

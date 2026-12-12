@@ -117,6 +117,9 @@ func LoadDelayMLModel(path string) (*DelayMLModel, error) {
 	if len(m.FeatureNames) != len(DelayMLFeatureNames) {
 		return nil, fmt.Errorf("delay_ml_model schema mismatch: got %d features, expected %d", len(m.FeatureNames), len(DelayMLFeatureNames))
 	}
+	if !strings.HasPrefix(m.ModelVersion, "gbdt-madrid-v2-") {
+		return nil, fmt.Errorf("delay_ml_model version %q requires migration to gbdt-madrid-v2", m.ModelVersion)
+	}
 	if m.LearningRate <= 0 {
 		m.LearningRate = 0.1
 	}
