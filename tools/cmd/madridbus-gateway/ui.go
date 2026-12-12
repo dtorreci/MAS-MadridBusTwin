@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=1.3.3">
+<link rel="stylesheet" href="/static/app.css?v=1.3.4">
 </head>
 <body>
 <div id="map"></div>
@@ -95,7 +95,7 @@ const viewerHTML = `<!doctype html>
 </aside>
 
 <aside class="sidebar-right">
-  <section class="panel" data-mobile-tab="stops" style="flex:1 1 0;min-height:0">
+  <section class="panel" data-mobile-tab="stops">
     <div class="panel-hdr">
       <h2 data-i18n="saved_stops_hdr"></h2>
       <span id="savedCountBadge" class="badge b-acc">0</span>
@@ -105,7 +105,7 @@ const viewerHTML = `<!doctype html>
     <div id="savedStopsList" class="scroll" style="margin-top:8px"></div>
   </section>
 
-  <section class="panel" data-mobile-tab="alerts" style="flex:1 1 0;min-height:0">
+  <section class="panel" data-mobile-tab="alerts">
     <div class="panel-hdr">
       <h2 data-i18n="alerts_hdr"></h2>
       <span class="badge b-warn">[Phone-here]</span>
@@ -150,7 +150,7 @@ const viewerHTML = `<!doctype html>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=1.3.3"></script>
+<script src="/static/app.js?v=1.3.4"></script>
 </body>
 </html>
 `
