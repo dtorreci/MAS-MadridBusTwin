@@ -494,6 +494,9 @@ func stateToBinduPayload(st *VehicleDailyState) map[string]any {
 		}
 	}
 	return map[string]any{
+		"$producer":                     st.VehicleID,
+		"$when":                         st.UpdatedAt,
+		"$id":                           "tripstats:" + st.VehicleID + ":" + st.UpdatedAt,
 		"vehicle_id":                    st.VehicleID,
 		"service_date":                  st.ServiceDate,
 		"line_id":                       st.LineID,

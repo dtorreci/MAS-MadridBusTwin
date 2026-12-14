@@ -55,6 +55,10 @@ type MadridBusPlugin struct {
 	alertLastSent map[string]alertDigest
 	cachedAlerts  []ServiceAlert
 
+	emitMu      sync.Mutex
+	vehLastSent map[string]alertDigest
+	arrLastSent map[string]alertDigest
+
 	shutdownMu sync.Mutex
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -108,6 +112,8 @@ func NewMadridBusPlugin() *MadridBusPlugin {
 		tracker:           NewVehicleTripTracker(),
 		focusedStops:      make(map[string]time.Time),
 		alertLastSent:     make(map[string]alertDigest),
+		vehLastSent:       make(map[string]alertDigest),
+		arrLastSent:       make(map[string]alertDigest),
 		lifeCtx:           lifeCtx,
 		lifeCancel:        lifeCancel,
 	}
@@ -611,28 +617,36 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 		if etaNext < 0 {
 			etaNext = 0
 		}
-		out = append(out, sdk.Message{
-			Type: "RawBusTelemetry",
-			Payload: map[string]any{
-				"vehicle_id":        v.VehicleID,
-				"line_id":           v.LineID,
-				"line_label":        v.LineLabel,
-				"direction":         strconv.Itoa(v.Direction),
-				"headsign":          v.Headsign,
-				"latitude":          v.Latitude,
-				"longitude":         v.Longitude,
-				"bearing_deg":       bearing,
-				"speed_kmh":         speed,
-				"dwell_state":       v.DwellState,
-				"current_stop_id":   v.CurrentStopID,
-				"current_stop_name": v.CurrentStopName,
-				"next_stop_id":      v.NextStopID,
-				"next_stop_name":    v.NextStopName,
-				"eta_next_stop_sec": etaNext,
-				"telemetry_source":  v.TelemetrySource,
-				"updated_at":        v.UpdatedAt,
-			},
-		})
+		vehSig := fmt.Sprintf("%s|%.5f|%.5f|%.1f|%s|%s|%s|%d",
+			v.LineID, v.Latitude, v.Longitude, speed, v.DwellState, v.CurrentStopID, v.NextStopID, etaNext)
+		if p.shouldEmitVehicle(v.VehicleID, vehSig, nowObs) {
+			out = append(out, sdk.Message{
+				Type: "RawBusTelemetry",
+				Payload: map[string]any{
+					"$producer":         v.VehicleID,
+					"$when":             v.UpdatedAt,
+					"$id":               "rawbus:" + v.VehicleID + ":" + v.UpdatedAt,
+					"$where":            map[string]any{"lat": v.Latitude, "lon": v.Longitude, "alt": 0.0},
+					"vehicle_id":        v.VehicleID,
+					"line_id":           v.LineID,
+					"line_label":        v.LineLabel,
+					"direction":         strconv.Itoa(v.Direction),
+					"headsign":          v.Headsign,
+					"latitude":          v.Latitude,
+					"longitude":         v.Longitude,
+					"bearing_deg":       bearing,
+					"speed_kmh":         speed,
+					"dwell_state":       v.DwellState,
+					"current_stop_id":   v.CurrentStopID,
+					"current_stop_name": v.CurrentStopName,
+					"next_stop_id":      v.NextStopID,
+					"next_stop_name":    v.NextStopName,
+					"eta_next_stop_sec": etaNext,
+					"telemetry_source":  v.TelemetrySource,
+					"updated_at":        v.UpdatedAt,
+				},
+			})
+		}
 		if p.tracker != nil {
 			totalStops := 0
 			if cat != nil {
@@ -672,9 +686,17 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 		if distM < 0 {
 			distM = 0
 		}
+		arrKey := a.StopID + ":" + a.LineID
+		arrSig := fmt.Sprintf("%s|%d|%d|%s|%t", a.VehicleID, estSec, distM, a.TelemetrySource, a.IsSentinel)
+		if !p.shouldEmitArrival(arrKey, arrSig, nowObs) {
+			continue
+		}
 		out = append(out, sdk.Message{
 			Type: "RawStopArrival",
 			Payload: map[string]any{
+				"$producer":           arrKey,
+				"$when":               a.UpdatedAt,
+				"$id":                 "rawarr:" + arrKey + ":" + a.UpdatedAt,
 				"stop_id":             a.StopID,
 				"stop_name":           a.StopName,
 				"line_id":             a.LineID,
@@ -724,6 +746,9 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 			if !p.shouldEmitAlert(key, sig, nowUTC) {
 				continue
 			}
+			pl["$producer"] = key
+			pl["$when"] = nowISO
+			pl["$id"] = "alert:" + key + ":" + nowISO
 			out = append(out, sdk.Message{
 				Type:    "TransitAlertEvent",
 				Payload: pl,
@@ -790,22 +815,37 @@ func (p *MadridBusPlugin) selectBoundedVehicles(
 	return out
 }
 
-func (p *MadridBusPlugin) shouldEmitAlert(key, sig string, now time.Time) bool {
-	p.alertMu.Lock()
-	defer p.alertMu.Unlock()
-	prev, ok := p.alertLastSent[key]
-	if ok && prev.sig == sig && now.Sub(prev.sentAt) < 15*time.Minute {
+func shouldEmitCached(mu *sync.Mutex, cache *map[string]alertDigest, key, sig string, now time.Time, cooldown, pruneAge time.Duration, maxEntries int) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	if *cache == nil {
+		*cache = make(map[string]alertDigest)
+	}
+	prev, ok := (*cache)[key]
+	if ok && prev.sig == sig && now.Sub(prev.sentAt) < cooldown {
 		return false
 	}
-	p.alertLastSent[key] = alertDigest{sig: sig, sentAt: now}
-	if len(p.alertLastSent) > 2000 {
-		for k, v := range p.alertLastSent {
-			if now.Sub(v.sentAt) > 30*time.Minute {
-				delete(p.alertLastSent, k)
+	(*cache)[key] = alertDigest{sig: sig, sentAt: now}
+	if len(*cache) > maxEntries {
+		for k, v := range *cache {
+			if now.Sub(v.sentAt) > pruneAge {
+				delete(*cache, k)
 			}
 		}
 	}
 	return true
+}
+
+func (p *MadridBusPlugin) shouldEmitAlert(key, sig string, now time.Time) bool {
+	return shouldEmitCached(&p.alertMu, &p.alertLastSent, key, sig, now, 15*time.Minute, 30*time.Minute, 2000)
+}
+
+func (p *MadridBusPlugin) shouldEmitVehicle(key, sig string, now time.Time) bool {
+	return shouldEmitCached(&p.emitMu, &p.vehLastSent, key, sig, now, 60*time.Second, 5*time.Minute, 5000)
+}
+
+func (p *MadridBusPlugin) shouldEmitArrival(key, sig string, now time.Time) bool {
+	return shouldEmitCached(&p.emitMu, &p.arrLastSent, key, sig, now, 60*time.Second, 5*time.Minute, 5000)
 }
 
 func (p *MadridBusPlugin) registerFocusedStops(stopIDsCSV string, now time.Time) {

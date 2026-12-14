@@ -25,8 +25,34 @@ UNIT_FILE="${UNIT_DIR}/madridbus-gateway.service"
 mkdir -p "${CONFIG_DIR}" "${UNIT_DIR}" "${ARTIFACTS_DIR}"
 chmod 700 "${CONFIG_DIR}"
 
-echo "[1/5] Testing and building madridbus-gateway..."
-(cd "${TOOLS_DIR}" && go test ./pkg/... ./cmd/... && mkdir -p bin && go build -o bin/madridbus-gateway ./cmd/madridbus-gateway)
+echo "[1/5] Testing and building madridbus-gateway (hardened + garble)..."
+(
+  cd "${TOOLS_DIR}"
+  go test -race -count=1 ./pkg/... ./cmd/...
+  mkdir -p bin
+  GARBLE_BIN="$(command -v garble || true)"
+  if [[ -z "${GARBLE_BIN}" && -x "$(go env GOPATH)/bin/garble" ]]; then
+    GARBLE_BIN="$(go env GOPATH)/bin/garble"
+  fi
+  if [[ -n "${GARBLE_BIN}" ]]; then
+    CUR_GOROOT="$(go env GOROOT)"
+    CUR_GOMODCACHE="$(go env GOMODCACHE)"
+    TMP_GOROOT=""
+    cleanup_goroot() { [[ -n "${TMP_GOROOT}" ]] && rm -rf "${TMP_GOROOT}"; }
+    trap cleanup_goroot EXIT
+    if [[ "${CUR_GOROOT}" == "${CUR_GOMODCACHE}"* ]]; then
+      TMP_GOROOT="$(mktemp -d /tmp/go-goroot.XXXXXX)"
+      cp -a "${CUR_GOROOT}/." "${TMP_GOROOT}/"
+      chmod -R u+w "${TMP_GOROOT}"
+      GOROOT="${TMP_GOROOT}" PATH="${TMP_GOROOT}/bin:${PATH}" CGO_ENABLED=0 "${GARBLE_BIN}" -literals -tiny build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/madridbus-gateway ./cmd/madridbus-gateway
+    else
+      CGO_ENABLED=0 "${GARBLE_BIN}" -literals -tiny build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/madridbus-gateway ./cmd/madridbus-gateway
+    fi
+  else
+    echo "  • WARNING: garble not found; falling back to standard hardened go build."
+    CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/madridbus-gateway ./cmd/madridbus-gateway
+  fi
+)
 
 echo "[2/5] Exporting Bindu Cluster Root CA via official 'bindu-studio tls export-ca'..."
 bindu-studio tls export-ca --out "${CA_FILE}"
@@ -91,8 +117,14 @@ WantedBy=default.target
 EOF
 
 systemctl --user daemon-reload
-systemctl --user enable --now madridbus-gateway.service
-sleep 1
+systemctl --user enable madridbus-gateway.service
+systemctl --user restart madridbus-gateway.service
 
 echo "[5/5] Verifying local health..."
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8789/healthz >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
 curl -fsS http://127.0.0.1:8789/healthz && echo ""

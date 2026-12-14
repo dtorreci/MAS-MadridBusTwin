@@ -32,11 +32,11 @@ func BuildLatestVehiclesSQL() string {
     COALESCE(json_extract(raw_json, '$.fields.telemetry_source'), 'GTFS_SCHEDULE_TWIN') AS telemetry_source,
     ROW_NUMBER() OVER (
       PARTITION BY COALESCE(json_extract(raw_json, '$.fields.vehicle_id'), "$producer")
-      ORDER BY datetime("$when") DESC, "$when" DESC
+      ORDER BY "$when" DESC, "$when" DESC
     ) AS rn
   FROM v_messages
   WHERE "$type" = 'BusVehicleTwin'
-    AND datetime("$when") >= datetime('now', '-10 minutes')
+    AND "$when" >= datetime('now', '-10 minutes')
 )
 SELECT updated_at, producer, vehicle_id, line_id, line_label, direction, headsign,
   latitude, longitude, bearing_deg, speed_kmh, dwell_state,
@@ -64,11 +64,11 @@ func BuildLatestArrivalsSQL() string {
     COALESCE(json_extract(raw_json, '$.fields.telemetry_source'), 'GTFS_SCHEDULE_TWIN') AS telemetry_source,
     ROW_NUMBER() OVER (
       PARTITION BY COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') || ':' || COALESCE(json_extract(raw_json, '$.fields.line_id'), '')
-      ORDER BY datetime("$when") DESC, "$when" DESC
+      ORDER BY "$when" DESC, "$when" DESC
     ) AS rn
   FROM v_messages
   WHERE "$type" = 'BusStopArrival'
-    AND datetime("$when") >= datetime('now', '-10 minutes')
+    AND "$when" >= datetime('now', '-10 minutes')
 )
 SELECT updated_at, producer, stop_id, stop_name, line_id, line_label, destination,
   estimate_arrive_sec, distance_bus_m, vehicle_id, telemetry_source
@@ -91,7 +91,7 @@ func BuildLatestAlertsSQL() string {
   COALESCE(CAST(json_extract(raw_json, '$.fields.notify_whatsapp') AS INTEGER), 0) AS notify_whatsapp
 FROM v_messages
 WHERE "$type" = 'TransitAlertEvent'
-ORDER BY datetime("$when") DESC
+ORDER BY "$when" DESC
 LIMIT 50`
 }
 
@@ -111,7 +111,7 @@ func BuildLatestBatchRunsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.error_detail'), '') AS error_detail
 FROM v_messages
 WHERE "$type" = 'BatchIngestionRun'
-ORDER BY datetime("$when") DESC
+ORDER BY "$when" DESC
 LIMIT 20`
 }
 
@@ -131,7 +131,7 @@ WHERE "$type" = 'SendWhatsAppResult'
     json_extract(raw_json, '$.fields.phone_number') = '[Phone-here]'
     OR json_extract(raw_json, '$.fields.epc_hex') LIKE '%:%:%'
   )
-ORDER BY datetime("$when") DESC
+ORDER BY "$when" DESC
 LIMIT 30`
 }
 
@@ -178,8 +178,8 @@ func BuildVehicleTripStatsSQL(vehicleID string) string {
 FROM v_messages
 WHERE "$type" = 'BusVehicleTripStats'
   AND json_extract(raw_json, '$.fields.vehicle_id') = '%s'
-  AND datetime("$when") >= datetime('now', 'start of day')
-ORDER BY datetime("$when") DESC, "$when" DESC
+  AND "$when" >= datetime('now', 'start of day')
+ORDER BY "$when" DESC, "$when" DESC
 LIMIT 1`, cleanID)
 }
 
@@ -443,7 +443,7 @@ func BuildLatestCorridorTrafficSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.edges'), '[]') AS edges_json
 FROM v_messages
 WHERE "$type" = 'CorridorTrafficState'
-ORDER BY datetime("$when") DESC, "$when" DESC
+ORDER BY "$when" DESC, "$when" DESC
 LIMIT 1`
 }
 
@@ -473,8 +473,8 @@ func BuildLatestBusDelayPredictionsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.prediction_explanation'), '') AS prediction_explanation
 FROM v_messages
 WHERE "$type" = 'BusDelayPrediction'
-  AND datetime("$when") >= datetime('now', '-30 minutes')
-ORDER BY datetime("$when") DESC, predicted_delay_sec DESC
+  AND "$when" >= datetime('now', '-30 minutes')
+ORDER BY "$when" DESC, predicted_delay_sec DESC
 LIMIT 40`
 }
 
@@ -493,8 +493,8 @@ func BuildLatestBusDelayAlertsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS summary
 FROM v_messages
 WHERE "$type" = 'BusDelayAlert'
-  AND datetime("$when") >= datetime('now', '-60 minutes')
-ORDER BY datetime("$when") DESC
+  AND "$when" >= datetime('now', '-60 minutes')
+ORDER BY "$when" DESC
 LIMIT 20`
 }
 
@@ -610,7 +610,7 @@ func BuildLatestMLModelMetricsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.trained_at_utc'), '') AS trained_at_utc
 FROM v_messages
 WHERE "$type" = 'MLModelMetrics'
-ORDER BY datetime("$when") DESC, "$when" DESC
+ORDER BY "$when" DESC, "$when" DESC
 LIMIT 1`
 }
 

@@ -131,10 +131,10 @@ flowchart LR
 - **Pure-Go GTFS-RT Protobuf Decoder:** `emt_live.go` decodes `https://openapi.emtmadrid.es/v1/bus/servicealerts/proto` directly from protobuf wire format without generated `protoc` codegen bloat, emitting `TransitAlertEvent` messages.
 - **MobilityLabs OpenAPI v2/v3 Integration:**
   - `madridbus-emt-login` REST reactor authenticates every 5 minutes using Bindu's encrypted vault secrets (`EMT_EMAIL`, `EMT_PASSWORD`) and publishes ephemeral `EMTSessionToken` (`persist: false`).
-  - `bindu-madridbus-plugin` clamps negative EMT `DistanceBus`/`ETA` sentinels to satisfy strict JSON schema validation.
+  - `bindu-madridbus-plugin` clamps negative EMT `DistanceBus`/`ETA` sentinels to satisfy strict JSON schema validation, attaches deterministic `$id`, `$when`, `$producer`, and `$where` geo-coordinates (`RawBusTelemetry` → `BusVehicleTwin`), and deduplicates unchanged vehicle/arrival ticks with a 60s heartbeat fallback.
 - **Stop-Dwell State Machine & Daily KPIs (`trip_tracker.go`):**
   - Tracks every active bus across `MOVING` → `DWELLING_AT_STOP` → `DEPARTING`.
-  - Computes `BusVehicleTripStats` (`persist: true`, `count=100`) with `current_route_stops_done`, `current_route_avg_dwell_sec`, `current_route_max_dwell_sec`, `day_routes_completed`, `day_avg_dwell_sec`, `current_route_stops_json`, and `past_routes_json`, persisted across restarts in `data/artifacts/vehicle_daily_stats.json`.
+  - Computes `BusVehicleTripStats` (`persist: true`, `retentionMode: "count"`, `retentionValue: 3` per `$producer` vehicle) with `current_route_stops_done`, `current_route_avg_dwell_sec`, `current_route_max_dwell_sec`, `day_routes_completed`, `day_avg_dwell_sec`, `current_route_stops_json`, and `past_routes_json`, persisted across restarts in `data/artifacts/vehicle_daily_stats.json`.
 
 ### 4.3. OSM Directed Graph & BPR Traffic Engine (`tools/pkg/trafficgraph/`, `bindu-traffic-graph-plugin/graph_engine.go`)
 
@@ -147,7 +147,7 @@ flowchart LR
    - Propagates sensor `carga` across road edges via sparse matrix `W` and computes edge travel time using a **bus-lane-aware Bureau of Public Roads (BPR)** function:
      - `DefaultBPRAlpha = 1.15`, `DefaultBPRBeta = 3.0`
      - `BusLaneGamma = 0.35` (dedicated bus lanes attenuate general traffic congestion) vs. `SharedLaneGamma = 1.0`.
-   - Emits `TrafficSensorSnapshot` (`persist: false`) and delta-compressed `CorridorTrafficState` (`persist: true`, `DeltaCargaThreshold = 3.0`, capped at `MaxCorridorDeltaEdges = 500`).
+   - Emits `TrafficSensorSnapshot` (`persist: false`), delta-compressed `CorridorTrafficState` (`persist: true`, `retentionMode: "count"`, `retentionValue: 5`, `DeltaCargaThreshold = 3.0`, capped at `MaxCorridorDeltaEdges = 200`), and `BusDelayPrediction` (`retentionMode: "count"`, `retentionValue: 5`, capped at `MaxDelayPredictions = 50` per cycle).
 
 ### 4.4. Pure-Go GBDT ML Delay Predictor, Online Retraining & EMT Alert Fusion
 

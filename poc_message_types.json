@@ -7,7 +7,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 10,
+      "retentionValue": 5,
       "routing": [
         "local"
       ],
@@ -56,7 +56,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 20,
+      "retentionValue": 10,
       "routing": [
         "local",
         "parent"
@@ -153,8 +153,8 @@
       "emoji": "\ud83d\ude8d",
       "version": "1.0.0",
       "persist": true,
-      "retentionMode": "days",
-      "retentionValue": 7,
+      "retentionMode": "count",
+      "retentionValue": 2,
       "routing": [
         "local",
         "parent"
@@ -519,7 +519,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 100,
+      "retentionValue": 5,
       "routing": [
         "local",
         "parent"
@@ -653,7 +653,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 40,
+      "retentionValue": 5,
       "routing": [
         "local",
         "parent"
@@ -740,7 +740,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 50,
+      "retentionValue": 10,
       "routing": [
         "local",
         "parent"
@@ -821,7 +821,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 100,
+      "retentionValue": 3,
       "routing": [
         "local"
       ],
@@ -1028,7 +1028,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 40,
+      "retentionValue": 5,
       "routing": [
         "local"
       ],
@@ -1054,7 +1054,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 100,
+      "retentionValue": 5,
       "routing": [
         "local"
       ],
@@ -1197,7 +1197,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 50,
+      "retentionValue": 5,
       "routing": [
         "local",
         "parent"
@@ -1307,7 +1307,7 @@
       "version": "1.0.0",
       "persist": true,
       "retentionMode": "count",
-      "retentionValue": 50,
+      "retentionValue": 10,
       "routing": [
         "local"
       ],

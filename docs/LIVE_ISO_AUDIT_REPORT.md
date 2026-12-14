@@ -1,6 +1,6 @@
 # Bindu Core — Official ISO/IEC Conformance Audit Report
 
-> **Status: CONFORMANT** | **Engine Version:** `0.52.520` | **Audit Date:** `2026-12-12T13:47:34Z`
+> **Status: CONFORMANT** | **Engine Version:** `0.52.520` | **Audit Date:** `2026-12-13T11:01:58Z`
 
 ---
 
@@ -57,12 +57,12 @@
 
 #### [PASS] Sub-microsecond Google CEL Kinetic Horn Clause Evaluation (`ISO25010-PE-1`)
 - **Standard Clause:** Performance Efficiency - Time Behavior
-- **Verification Details:** Empirical in-process celext kinetic evaluation latency: 0.10 µs/event (Benchmark threshold: < 5.0 µs).
-- **Empirical Evidence:** `Live probe executed 2,000 iterations in 0.194 ms (> 10,000 ev/s/core capacity).`
+- **Verification Details:** Empirical in-process celext kinetic evaluation latency: 0.23 µs/event (Benchmark threshold: < 5.0 µs).
+- **Empirical Evidence:** `Live probe executed 2,000 iterations in 0.454 ms (> 10,000 ev/s/core capacity).`
 
 #### [PASS] Go-Native Single-Heap Sub-15W Memory Footprint (`ISO25010-PE-2`)
 - **Standard Clause:** Performance Efficiency - Resource Utilization
-- **Verification Details:** Current engine heap alloc: 3.42 MB (Industrial hardware ceiling: < 46 MB RSS).
+- **Verification Details:** Current engine heap alloc: 3.26 MB (Industrial hardware ceiling: < 46 MB RSS).
 - **Empirical Evidence:** `Zero container / Kubernetes runtime overhead; bare-metal ELF execution.`
 
 #### [PASS] BadgerDB Offline Spooling & Sub-Second Hot Rollback (`ISO25010-REL-1`)

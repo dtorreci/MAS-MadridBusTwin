@@ -14,7 +14,7 @@
         "input_message_type": "",
         "cron": "0 */5 * * * *",
         "trigger_condition": "true",
-        "context_query": "SELECT COUNT(*) AS active_twins FROM v_messages WHERE \"$type\" = 'BusVehicleTwin'",
+        "context_query": "SELECT COUNT(*) AS active_twins FROM v_messages WHERE \"$type\" = 'BusVehicleTwin' AND \"$when\" >= datetime('now', '-5 minutes')",
         "output_message_type": "EMTSessionToken",
         "request": {
           "method": "GET",

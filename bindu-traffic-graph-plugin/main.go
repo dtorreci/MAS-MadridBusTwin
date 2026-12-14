@@ -24,8 +24,8 @@ const (
 	DefaultPMXMLURL        = "https://informo.madrid.es/informo/tmadrid/pm.xml"
 	DefaultIncidentsXMLURL = "https://datos.madrid.es/egob/catalogo/202062-0-trafico-incidencias-viapublica.xml"
 	MaxSnapshotSensors     = 250
-	MaxCorridorDeltaEdges  = 500
-	MaxDelayPredictions    = 80
+	MaxCorridorDeltaEdges  = 200
+	MaxDelayPredictions    = 50
 	MinRealObsForAutoTrain = 50
 	RetrainObsGrowthStep   = 100
 	RetrainMinCooldown     = 10 * time.Minute
