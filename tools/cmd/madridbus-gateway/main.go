@@ -35,8 +35,18 @@ type GatewayServer struct {
 	SavedStops     *twinstate.SavedStopsStore
 	Backend        BinduBackend
 	BinduUser      string
-	Cooldown       time.Duration
-	PublicReadOnly bool
+	Cooldown         time.Duration
+	SnapshotCacheTTL time.Duration
+	PublicReadOnly   bool
+
+	snapMu        sync.Mutex
+	snapAt        time.Time
+	snapVehicles  []twinstate.VehicleTwin
+	snapArrivals  []twinstate.StopArrival
+	snapAlerts    []twinstate.TransitAlert
+	snapBatchRuns []twinstate.BatchIngestionRun
+	snapWAAudits  []twinstate.WhatsAppAudit
+	snapLastSync  string
 
 	waMu       sync.Mutex
 	lastWATest time.Time
@@ -44,6 +54,12 @@ type GatewayServer struct {
 	focusMu       sync.Mutex
 	lastFocusPoll time.Time
 	lastFocusLine string
+
+	stopArrMu         sync.Mutex
+	stopArrCache      map[string]cachedStopArrivals
+	httpClient        *http.Client
+	crtmArrivesURL    string
+	emtArrivesBaseURL string
 }
 
 func (g *GatewayServer) Handler() http.Handler {
@@ -54,6 +70,7 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/twin/state", g.handleTwinState)
 	mux.HandleFunc("/api/v1/vehicle/stats", g.handleVehicleStats)
 	mux.HandleFunc("/api/v1/stops/saved", g.handleSavedStops)
+	mux.HandleFunc("/api/v1/stops/arrives", g.handleStopArrives)
 	mux.HandleFunc("/api/v1/traffic/corridors", g.handleTrafficCorridors)
 	mux.HandleFunc("/api/v1/traffic/state", g.handleTrafficState)
 	mux.HandleFunc("/api/v1/traffic/ml-metrics", g.handleTrafficMLMetrics)
@@ -86,6 +103,15 @@ func (g *GatewayServer) queryLedgerSnapshot() (
 	if g.Backend == nil {
 		return nil, nil, nil, nil, nil, false, ""
 	}
+	if g.SnapshotCacheTTL > 0 {
+		g.snapMu.Lock()
+		if !g.snapAt.IsZero() && time.Since(g.snapAt) < g.SnapshotCacheTTL {
+			v, ar, al, br, wa, ls := g.snapVehicles, g.snapArrivals, g.snapAlerts, g.snapBatchRuns, g.snapWAAudits, g.snapLastSync
+			g.snapMu.Unlock()
+			return v, ar, al, br, wa, true, ls
+		}
+		g.snapMu.Unlock()
+	}
 	vRows, err := g.Backend.QuerySQL(BuildLatestVehiclesSQL())
 	if err != nil {
 		return nil, nil, nil, nil, nil, false, ""
@@ -114,6 +140,17 @@ func (g *GatewayServer) queryLedgerSnapshot() (
 	}
 	if waRows, err := g.Backend.QuerySQL(BuildLatestWhatsAppAuditsSQL()); err == nil {
 		waAudits = decodeWhatsAppAuditsRows(waRows)
+	}
+	if g.SnapshotCacheTTL > 0 && binduSQLOK {
+		g.snapMu.Lock()
+		g.snapAt = time.Now()
+		g.snapVehicles = vehicles
+		g.snapArrivals = arrivals
+		g.snapAlerts = alerts
+		g.snapBatchRuns = batchRuns
+		g.snapWAAudits = waAudits
+		g.snapLastSync = lastSync
+		g.snapMu.Unlock()
 	}
 	return vehicles, arrivals, alerts, batchRuns, waAudits, binduSQLOK, lastSync
 }
@@ -753,8 +790,9 @@ func main() {
 		SavedStops:     stopsStore,
 		Backend:        backend,
 		BinduUser:      binduUser,
-		Cooldown:       30 * time.Second,
-		PublicReadOnly: *publicReadOnly,
+		Cooldown:         30 * time.Second,
+		SnapshotCacheTTL: 3 * time.Second,
+		PublicReadOnly:   *publicReadOnly,
 	}
 
 	httpSrv := &http.Server{

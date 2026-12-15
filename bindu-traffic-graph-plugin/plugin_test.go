@@ -161,6 +161,7 @@ func TestOnEventTrafficPollTrigger(t *testing.T) {
 	p.mlModelPath = filepath.Join(filepath.Dir(graphFile), "delay_ml_model.json")
 	p.pmURL = srv.URL
 	p.incidentsURL = ""
+	p.dgtIncidentsURL = ""
 
 	msgs, err := p.OnEvent(nil, sdk.Event{MessageType: "TrafficPollTrigger"})
 	if err != nil {
@@ -221,6 +222,7 @@ func TestTransitAlertFusionAndMLPrediction(t *testing.T) {
 	p.graphPath = graphFile
 	p.pmURL = srv.URL
 	p.incidentsURL = ""
+	p.dgtIncidentsURL = ""
 	p.mlModelPath = filepath.Join(tmpDir, "delay_ml_model.json")
 	p.obsLogger = NewMLObservationLogger(obsFile)
 
@@ -790,5 +792,38 @@ func TestRateNormalizedSegmentToCorridorScaling(t *testing.T) {
 	}, AlertMatchResult{})
 	if pred.ResidualSec < 450 || pred.ResidualSec > 510 {
 		t.Fatalf("expected 20%% rate on 2400s corridor to predict ~480s residual, got %ds", pred.ResidualSec)
+	}
+}
+
+func TestParseDGTDatex2Incidents(t *testing.T) {
+	sample := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<d2:payload xmlns:d2="http://datex2.eu/schema/3/d2Payload" xmlns:sit="http://datex2.eu/schema/3/situation" xmlns:loc="http://datex2.eu/schema/3/locationReferencing">
+  <sit:situation id="SIT-A1">
+    <sit:situationRecord id="REC-A1-ALCOBENDAS">
+      <sit:severity>high</sit:severity>
+      <sit:cause><sit:causeType>roadMaintenance</sit:causeType></sit:cause>
+      <sit:locationReference>
+        <loc:supplementaryPositionalDescription><loc:roadInformation><loc:roadName>A-1</loc:roadName></loc:roadInformation></loc:supplementaryPositionalDescription>
+        <loc:tpegPointLocation><loc:point><loc:pointCoordinates><loc:latitude>40.5382</loc:latitude><loc:longitude>-3.6419</loc:longitude></loc:pointCoordinates></loc:point></loc:tpegPointLocation>
+      </sit:locationReference>
+    </sit:situationRecord>
+  </sit:situation>
+  <sit:situation id="SIT-BCN">
+    <sit:situationRecord id="REC-AP7-BCN">
+      <sit:severity>medium</sit:severity>
+      <sit:cause><sit:causeType>congestion</sit:causeType></sit:cause>
+      <sit:locationReference>
+        <loc:pointCoordinates><loc:latitude>41.3851</loc:latitude><loc:longitude>2.1734</loc:longitude></loc:pointCoordinates>
+      </sit:locationReference>
+    </sit:situationRecord>
+  </sit:situation>
+</d2:payload>`)
+
+	got := ParseDGTDatex2Incidents(sample)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 Madrid/North incident, got %d (%+v)", len(got), got)
+	}
+	if got[0].ID != "dgt-REC-A1-ALCOBENDAS" || got[0].Severity != "HIGH" || got[0].Title != "A-1 - roadMaintenance" {
+		t.Fatalf("unexpected incident parsed: %+v", got[0])
 	}
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # MAS-MadridBusTwin — 3D Madrid & EMT Bus Digital Twin Deployment Pipeline
-# Bindu Sovereign AI Fabric v0.52.520 | Isolated Dry-Run Gate + Non-Destructive Merge
+# Bindu Sovereign AI Fabric v1.0.6 | Isolated Dry-Run Gate + Non-Destructive Merge
 # ==============================================================================
 set -euo pipefail
 
@@ -40,7 +40,7 @@ if [[ -n "${AUTH}" ]]; then AUTH_FLAGS+=("--auth" "${AUTH}"); fi
 if [[ -n "${ROOT_URL}" ]]; then AUTH_FLAGS+=("--root-url" "${ROOT_URL}"); fi
 
 echo "================================================================="
-echo "MAS-MadridBusTwin — BINDU v0.52.520 VALIDATION & DEPLOYMENT"
+echo "MAS-MadridBusTwin — BINDU v1.0.6 VALIDATION & DEPLOYMENT"
 echo "================================================================="
 
 SANDBOX_DIR="$(mktemp -d /tmp/madridbus-validate-XXXXXX)"
@@ -50,7 +50,7 @@ mkdir -p "${SANDBOX_DIR}/runtime/config" "${SANDBOX_DIR}/runtime/plugins" "${SAN
 if [[ -d "${BINDU_ROOT_DIR}/releases" ]]; then
   ln -s "${BINDU_ROOT_DIR}/releases" "${SANDBOX_DIR}/releases"
 fi
-echo '{"active_version":"0.52.520"}' > "${SANDBOX_DIR}/runtime/active.json"
+echo '{"active_version":"1.0.6"}' > "${SANDBOX_DIR}/runtime/active.json"
 echo '{"role":"root"}' > "${SANDBOX_DIR}/runtime/config/binduConfig.json"
 cat > "${SANDBOX_DIR}/runtime/config/mesh.json" <<'EOF'
 {
@@ -148,26 +148,6 @@ ARR_MAT_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
   --payload '{"stop_id":"72","stop_name":"Cibeles","line_id":"1","line_label":"1","destination":"Cristo Rey","estimate_arrive_sec":120,"distance_bus_m":420,"vehicle_id":"emt-1-4102","telemetry_source":"LIVE_EMT_API","updated_at":"2026-12-11T10:35:00Z"}' \
   --json)"
 echo "${ARR_MAT_OUT}" | grep -q '"filter_passed": true'
-
-DELAY_ALLOW_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
-  --base-dir "${SANDBOX_DIR}" \
-  --file "${SCRIPT_DIR}/poc_cel_reactor_config.json" \
-  --message-types "${SANDBOX_TYPES}" \
-  --reactor-id madridbus-delay-alert-detector \
-  --payload '{"stop_id":"72","stop_name":"Cibeles","line_id":"1","line_label":"1","destination":"Cristo Rey","estimate_arrive_sec":2700,"distance_bus_m":4200,"vehicle_id":"emt-1-4102","telemetry_source":"GTFS_SCHEDULE_TWIN","updated_at":"2026-12-10T15:00:00Z"}' \
-  --db-rows '[]' \
-  --json)"
-echo "${DELAY_ALLOW_OUT}" | grep -q '"filter_passed": true'
-
-DELAY_SUPPRESS_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
-  --base-dir "${SANDBOX_DIR}" \
-  --file "${SCRIPT_DIR}/poc_cel_reactor_config.json" \
-  --message-types "${SANDBOX_TYPES}" \
-  --reactor-id madridbus-delay-alert-detector \
-  --payload '{"stop_id":"72","stop_name":"Cibeles","line_id":"1","line_label":"1","destination":"Cristo Rey","estimate_arrive_sec":2700,"distance_bus_m":4200,"vehicle_id":"emt-1-4102","telemetry_source":"GTFS_SCHEDULE_TWIN","updated_at":"2026-12-10T15:00:00Z"}' \
-  --db-rows '[{"alert_key":"1:72","line_id":"1","stop_id":"72","created_at":"2026-12-10T14:50:00Z"}]' \
-  --json)"
-echo "${DELAY_SUPPRESS_OUT}" | grep -q '"filter_passed": false'
 
 WA_OUT="$("${STUDIO_BIN}" cel-reactor dry-run \
   --base-dir "${SANDBOX_DIR}" \

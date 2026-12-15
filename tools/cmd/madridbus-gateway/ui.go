@@ -16,10 +16,10 @@ func renderViewerHTML(publicReadOnly bool) string {
 	html := strings.Replace(viewerHTML, "<body>", `<body data-public-readonly="true">`, 1)
 	html = strings.Replace(html, `<span class="badge b-warn">[Phone-here]</span>`, `<span class="badge b-acc">READ-ONLY</span>`, 1)
 	html = strings.Replace(html, `<h2 data-i18n="alerts_hdr"></h2>`, `<h2 data-i18n="alerts_hdr_public"></h2>`, 1)
-	const waBlock = `    <div style="display:flex;gap:6px;margin-bottom:6px">
-      <button id="testWaBtn" class="warn" style="width:100%" data-i18n="test_wa_btn"></button>
-    </div>
-    <div id="waStatusMsg"></div>`
+	const waBlock = `        <div class="wa-action-row">
+          <button id="testWaBtn" class="warn" style="width:100%" data-i18n="test_wa_btn"></button>
+        </div>
+        <div id="waStatusMsg"></div>`
 	html = strings.Replace(html, waBlock, "", 1)
 	return html
 }
@@ -44,23 +44,54 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=1.3.4">
+<link rel="stylesheet" href="/static/app.css?v=2.0.4">
 </head>
 <body>
 <div id="map"></div>
+<div id="mapTooltip" class="map-tooltip" style="display:none"></div>
+
+<div id="mapNavDock" class="map-nav-dock" aria-label="Controles del mapa">
+  <div class="nav-dpad" role="group" aria-label="Desplazar mapa">
+    <button type="button" id="navPanUp" class="nav-btn nav-up" title="Desplazar arriba (Norte)">▲</button>
+    <button type="button" id="navPanLeft" class="nav-btn nav-left" title="Desplazar izquierda (Oeste)">◀</button>
+    <button type="button" id="navResetNorth" class="nav-btn nav-center" title="Orientar al Norte y vista 3D">N</button>
+    <button type="button" id="navPanRight" class="nav-btn nav-right" title="Desplazar derecha (Este)">▶</button>
+    <button type="button" id="navPanDown" class="nav-btn nav-down" title="Desplazar abajo (Sur)">▼</button>
+  </div>
+  <div class="nav-actions" role="group" aria-label="Zoom, giro e inclinación">
+    <button type="button" id="navZoomIn" class="nav-btn" title="Acercar (+)">+</button>
+    <button type="button" id="navZoomOut" class="nav-btn" title="Alejar (−)">−</button>
+    <button type="button" id="navRotateLeft" class="nav-btn" title="Girar izquierda">⟲</button>
+    <button type="button" id="navRotateRight" class="nav-btn" title="Girar derecha">⟳</button>
+    <button type="button" id="navTiltToggle" class="nav-btn nav-tilt" title="Alternar inclinación 2D / 3D">3D</button>
+  </div>
+</div>
 
 <header class="topbar">
   <div class="brand">
-    <h1>MAS-MadridBusTwin <span style="color:var(--acc);font-weight:600">3D</span></h1>
-    <span id="telemetryBadge" class="badge b-acc">GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS</span>
-    <span id="ledgerBadge" class="badge b-warn">SCHEDULE FALLBACK</span>
-    <span id="cameraModeBadge" class="badge b-ok">FREE_ORBIT</span>
-    <span id="countsBadge" class="badge">0 buses · 0 3D</span>
+    <div class="brand-title">
+      <span class="brand-dot" id="livePulseDot"></span>
+      <h1>MAS-MadridBusTwin <span class="brand-3d">3D</span></h1>
+    </div>
+    <button type="button" id="statusPillBtn" class="status-pill" aria-expanded="false" aria-controls="statusPopover">
+      <span id="statusPillSummary">0 buses · 0 3D</span>
+      <span class="caret">▾</span>
+    </button>
+    <div id="statusPopover" class="popover status-popover" style="display:none">
+      <div class="popover-hdr" data-i18n="status_hdr"></div>
+      <div class="status-badges-grid">
+        <span id="telemetryBadge" class="badge b-acc">GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS</span>
+        <span id="ledgerBadge" class="badge b-warn">SCHEDULE FALLBACK</span>
+        <span id="cameraModeBadge" class="badge b-ok">FREE_ORBIT</span>
+        <span id="countsBadge" class="badge">0 buses · 0 3D</span>
+      </div>
+    </div>
   </div>
   <div class="controls">
     <button id="btn-follow-bus" data-action="follow-bus" data-i18n="follow_btn"></button>
     <button id="btn-overview" class="sec" data-i18n="overview_btn"></button>
-    <button id="btn-traffic-layer" class="sec" data-i18n="traffic_btn"></button>
+    <button id="btn-north-zone" class="sec" data-action="north-zone" data-i18n="north_zone_btn"></button>
+    <button id="btn-layers" class="sec" type="button" aria-expanded="false" aria-controls="layersPopover" data-i18n="layers_btn"></button>
     <select id="langSel" aria-label="Language">
       <option value="es">ES</option>
       <option value="en">EN</option>
@@ -68,56 +99,144 @@ const viewerHTML = `<!doctype html>
   </div>
 </header>
 
-<aside class="sidebar-left">
-  <section class="panel mobile-active" data-mobile-tab="bus" style="flex:0 0 auto">
-    <div class="panel-hdr">
-      <h2 data-i18n="followed_bus_hdr"></h2>
-      <span id="busDwellBadge" class="badge">--</span>
+<div id="layersPopover" class="popover layers-popover" style="display:none">
+  <div class="popover-hdr">
+    <span data-i18n="layers_hdr"></span>
+    <button type="button" id="layersCloseBtn" class="icon-btn" aria-label="Cerrar">×</button>
+  </div>
+  <label class="layer-toggle">
+    <input type="checkbox" id="layerCatastro" checked>
+    <span data-i18n="layer_catastro"></span>
+  </label>
+  <label class="layer-toggle">
+    <input type="checkbox" id="layerTraffic" checked>
+    <span data-i18n="layer_traffic"></span>
+  </label>
+  <label class="layer-toggle">
+    <input type="checkbox" id="layerRoutes" checked>
+    <span data-i18n="layer_routes"></span>
+  </label>
+  <label class="layer-toggle">
+    <input type="checkbox" id="layerStops" checked>
+    <span data-i18n="layer_stops"></span>
+  </label>
+  <label class="layer-toggle">
+    <input type="checkbox" id="layerBuses" checked>
+    <span data-i18n="layer_buses"></span>
+  </label>
+  <div class="legend-block">
+    <div class="legend-title" data-i18n="legend_traffic"></div>
+    <div class="legend-row">
+      <span><i style="background:#10b981"></i>Bus</span>
+      <span><i style="background:#22c55e"></i>&lt;25%</span>
+      <span><i style="background:#eab308"></i>25-50%</span>
+      <span><i style="background:#f59e0b"></i>50-75%</span>
+      <span><i style="background:#ef4444"></i>75+%</span>
     </div>
-    <div id="busDetailBox" class="bus-card">
-      <div style="color:var(--dim)" data-i18n="no_bus_selected"></div>
-    </div>
-  </section>
+  </div>
+</div>
 
-  <section class="panel" data-mobile-tab="lines" style="flex:1 1 auto">
-    <div class="panel-hdr">
-      <h2 data-i18n="lines_hdr"></h2>
-      <span id="linesCountBadge" class="badge">0</span>
+<aside id="sidebarLeft" class="sidebar-left">
+  <button type="button" id="toggleLeftRail" class="rail-toggle rail-toggle-left" title="Ocultar / Mostrar panel izquierdo" aria-label="Toggle left panel">‹</button>
+  <div class="drawer-shell">
+    <div class="seg-tabs" role="tablist">
+      <button type="button" class="seg-tab active" data-left-tab="lines" data-i18n="tab_lines"></button>
+      <button type="button" class="seg-tab" data-left-tab="bus" data-i18n="tab_bus_twin"></button>
     </div>
-    <input id="line-filter" data-testid="line-filter" placeholder="">
-    <div class="line-chips">
-      <span class="chip line-chip active" id="chipAll" data-i18n="chip_all"></span>
-      <span class="chip line-chip" id="chipHub" data-line-id="1" data-i18n="chip_hubs"></span>
-      <span class="chip line-chip" id="chipNight" data-i18n="chip_night"></span>
-    </div>
-    <div id="linesList" class="scroll"></div>
-  </section>
+
+    <section class="panel left-panel active" data-left-panel="lines" data-mobile-tab="lines">
+      <div class="panel-hdr">
+        <h2 data-i18n="lines_hdr"></h2>
+        <span id="linesCountBadge" class="badge">0</span>
+      </div>
+      <input id="line-filter" data-testid="line-filter" placeholder="">
+      <div class="line-chips">
+        <span class="chip line-chip active" id="chipAll" data-i18n="chip_all"></span>
+        <span class="chip line-chip" id="chipCRTM" data-i18n="chip_crtm"></span>
+        <span class="chip line-chip" id="chipHub" data-line-id="1" data-i18n="chip_hubs"></span>
+        <span class="chip line-chip" id="chipNight" data-i18n="chip_night"></span>
+        <span class="chip line-chip" id="chipDelayed" data-i18n="chip_delayed"></span>
+      </div>
+      <div id="linesList" class="scroll"></div>
+    </section>
+
+    <section class="panel left-panel mobile-active" data-left-panel="bus" data-mobile-tab="bus">
+      <div class="panel-hdr">
+        <h2 data-i18n="followed_bus_hdr"></h2>
+        <span id="busDwellBadge" class="badge">--</span>
+      </div>
+      <div id="busDetailBox" class="bus-card scroll">
+        <div style="color:var(--dim)" data-i18n="no_bus_selected"></div>
+      </div>
+    </section>
+  </div>
 </aside>
 
-<aside class="sidebar-right">
-  <section class="panel" data-mobile-tab="stops">
-    <div class="panel-hdr">
-      <h2 data-i18n="saved_stops_hdr"></h2>
-      <span id="savedCountBadge" class="badge b-acc">0</span>
+<aside id="sidebarRight" class="sidebar-right">
+  <button type="button" id="toggleRightRail" class="rail-toggle rail-toggle-right" title="Ocultar / Mostrar panel derecho" aria-label="Toggle right panel">›</button>
+  <div class="drawer-shell">
+    <div class="seg-tabs" role="tablist">
+      <button type="button" class="seg-tab active" data-right-tab="stops" data-i18n="tab_stops"></button>
+      <button type="button" class="seg-tab" data-right-tab="traffic" data-i18n="tab_traffic"></button>
+      <button type="button" class="seg-tab" data-right-tab="alerts">
+        <span data-i18n="tab_alerts"></span>
+        <span id="alertsTabCount" class="tab-count" style="display:none">0</span>
+      </button>
     </div>
-    <input id="stopSearchInp" placeholder="">
-    <div id="stopSearchResults" class="search-res" style="display:none"></div>
-    <div id="savedStopsList" class="scroll" style="margin-top:8px"></div>
-  </section>
 
-  <section class="panel" data-mobile-tab="alerts">
-    <div class="panel-hdr">
-      <h2 data-i18n="alerts_hdr"></h2>
-      <span class="badge b-warn">[Phone-here]</span>
-    </div>
-    <div style="display:flex;gap:6px;margin-bottom:6px">
-      <button id="testWaBtn" class="warn" style="width:100%" data-i18n="test_wa_btn"></button>
-    </div>
-    <div id="waStatusMsg"></div>
-    <div id="mlMetricsBadge" class="ml-metrics-bar" style="display:none"></div>
-    <div id="alertsList" class="scroll"></div>
-  </section>
+    <section class="panel right-panel active" data-right-panel="stops" data-mobile-tab="stops">
+      <div class="panel-hdr">
+        <h2 data-i18n="saved_stops_hdr"></h2>
+        <span id="savedCountBadge" class="badge b-acc">0</span>
+      </div>
+      <input id="stopSearchInp" placeholder="">
+      <div id="stopSearchResults" class="search-res" style="display:none"></div>
+      <div id="selectedStopBox" style="margin-top:8px"></div>
+      <div id="savedStopsList" class="scroll" style="margin-top:8px"></div>
+    </section>
+
+    <section class="panel right-panel" data-right-panel="traffic" data-mobile-tab="traffic">
+      <div class="panel-hdr">
+        <h2 data-i18n="traffic_ml_hdr"></h2>
+        <button id="btn-traffic-layer" class="sm" type="button" data-i18n="traffic_btn"></button>
+      </div>
+      <div class="scroll">
+        <div id="mlMetricsBadge" class="ml-observatory-card" style="display:none"></div>
+        <div id="trafficSummaryBox" class="traffic-summary-card"></div>
+      </div>
+    </section>
+
+    <section class="panel right-panel" data-right-panel="alerts" data-mobile-tab="alerts">
+      <div class="panel-hdr">
+        <h2 data-i18n="alerts_hdr"></h2>
+        <span class="badge b-warn">[Phone-here]</span>
+      </div>
+      <div class="alert-filters">
+        <span class="chip alert-filter-chip active" data-alert-filter="all" data-i18n="filter_all"></span>
+        <span class="chip alert-filter-chip" data-alert-filter="ml" data-i18n="filter_ml"></span>
+        <span class="chip alert-filter-chip" data-alert-filter="emt" data-i18n="filter_emt"></span>
+      </div>
+        <div class="wa-action-row">
+          <button id="testWaBtn" class="warn" style="width:100%" data-i18n="test_wa_btn"></button>
+        </div>
+        <div id="waStatusMsg"></div>
+      <div id="alertsList" class="scroll"></div>
+    </section>
+  </div>
 </aside>
+
+<div id="followHud" class="follow-hud" style="display:none">
+  <div class="follow-hud-info">
+    <span id="followHudLine" class="line-pill">--</span>
+    <div>
+      <div id="followHudTitle" class="follow-hud-title">--</div>
+      <div id="followHudSub" class="follow-hud-sub">--</div>
+    </div>
+  </div>
+  <div class="follow-hud-actions">
+    <button type="button" id="followHudOverviewBtn" class="sm sec" data-i18n="hud_release"></button>
+  </div>
+</div>
 
 <div class="attrib">© OpenStreetMap contributors · OpenFreeMap · D. G. del Catastro (28900-MADRID) · EMT Madrid</div>
 
@@ -125,6 +244,7 @@ const viewerHTML = `<!doctype html>
   <button type="button" class="mobile-tab-btn active" data-tab-target="bus" data-i18n="tab_bus"></button>
   <button type="button" class="mobile-tab-btn" data-tab-target="lines" data-i18n="tab_lines"></button>
   <button type="button" class="mobile-tab-btn" data-tab-target="stops" data-i18n="tab_stops"></button>
+  <button type="button" class="mobile-tab-btn" data-tab-target="traffic" data-i18n="tab_traffic_short"></button>
   <button type="button" class="mobile-tab-btn" data-tab-target="alerts" data-i18n="tab_alerts"></button>
   <button type="button" id="mobileSheetToggle" class="mobile-tab-btn sec" data-i18n="sheet_hide"></button>
 </nav>
@@ -150,7 +270,7 @@ const viewerHTML = `<!doctype html>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=1.3.4"></script>
+<script src="/static/app.js?v=2.0.4"></script>
 </body>
 </html>
 `

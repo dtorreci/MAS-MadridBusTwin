@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -716,7 +717,16 @@ func FetchLiveEMTStopArrivals(
 				lat := a.Geometry.Coordinates[1]
 				if lat != 0 && lon != 0 && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180 {
 					dwell := "MOVING"
-					spd := 22.0
+					spd := 28.0
+					if distM > 0 && estSec > 0 && !isSentinel {
+						estKMH := (float64(distM) / float64(estSec)) * 3.6
+						if estKMH < 24.0 {
+							estKMH = 24.0
+						} else if estKMH > 52.0 {
+							estKMH = 52.0
+						}
+						spd = math.Round(estKMH*10) / 10
+					}
 					if a.DistanceBus >= 0 && a.DistanceBus <= 35 && estSec <= 25 {
 						dwell = "DWELLING_AT_STOP"
 						spd = 0.0

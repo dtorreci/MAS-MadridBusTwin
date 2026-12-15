@@ -58,7 +58,7 @@ func main() {
 		log.Printf("[build_madrid_graph] Fetching Madrid OSM road network from Overpass API...")
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		rawOSM, err := trafficgraph.FetchOverpassOSM(ctx, [4]float64{40.31, -3.84, 40.55, -3.53})
+		rawOSM, err := trafficgraph.FetchOverpassOSM(ctx, [4]float64{40.31, -3.84, 40.61, -3.53})
 		if err != nil {
 			log.Printf("[build_madrid_graph] Overpass fetch failed (%v); falling back to GTFS corridor graph", err)
 			net = trafficgraph.BuildFromGTFSFallback(&catalog)

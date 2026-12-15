@@ -36,7 +36,7 @@ func BuildLatestVehiclesSQL() string {
     ) AS rn
   FROM v_messages
   WHERE "$type" = 'BusVehicleTwin'
-    AND "$when" >= datetime('now', '-10 minutes')
+    AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')
 )
 SELECT updated_at, producer, vehicle_id, line_id, line_label, direction, headsign,
   latitude, longitude, bearing_deg, speed_kmh, dwell_state,
@@ -68,7 +68,7 @@ func BuildLatestArrivalsSQL() string {
     ) AS rn
   FROM v_messages
   WHERE "$type" = 'BusStopArrival'
-    AND "$when" >= datetime('now', '-10 minutes')
+    AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes')
 )
 SELECT updated_at, producer, stop_id, stop_name, line_id, line_label, destination,
   estimate_arrive_sec, distance_bus_m, vehicle_id, telemetry_source
@@ -178,7 +178,7 @@ func BuildVehicleTripStatsSQL(vehicleID string) string {
 FROM v_messages
 WHERE "$type" = 'BusVehicleTripStats'
   AND json_extract(raw_json, '$.fields.vehicle_id') = '%s'
-  AND "$when" >= datetime('now', 'start of day')
+  AND "$when" >= strftime('%%Y-%%m-%%dT00:00:00Z', 'now')
 ORDER BY "$when" DESC, "$when" DESC
 LIMIT 1`, cleanID)
 }
@@ -473,7 +473,7 @@ func BuildLatestBusDelayPredictionsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.prediction_explanation'), '') AS prediction_explanation
 FROM v_messages
 WHERE "$type" = 'BusDelayPrediction'
-  AND "$when" >= datetime('now', '-30 minutes')
+  AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 minutes')
 ORDER BY "$when" DESC, predicted_delay_sec DESC
 LIMIT 40`
 }
@@ -493,7 +493,7 @@ func BuildLatestBusDelayAlertsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS summary
 FROM v_messages
 WHERE "$type" = 'BusDelayAlert'
-  AND "$when" >= datetime('now', '-60 minutes')
+  AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 minutes')
 ORDER BY "$when" DESC
 LIMIT 20`
 }

@@ -60,26 +60,6 @@
         }
       },
       {
-        "reactor_id": "madridbus-delay-alert-detector",
-        "input_message_type": "RawStopArrival",
-        "cron": "",
-        "context_query": "SELECT COALESCE(json_extract(raw_json, '$.fields.line_id'), '') || ':' || COALESCE(json_extract(raw_json, '$.fields.stop_id'), '') AS alert_key, json_extract(raw_json, '$.fields.line_id') AS line_id, json_extract(raw_json, '$.fields.stop_id') AS stop_id, \"$when\" AS created_at FROM v_messages WHERE \"$type\" = 'TransitAlertEvent' AND json_extract(raw_json, '$.fields.alert_type') = 'DELAY' AND \"$when\" >= datetime('now', '-30 minutes') ORDER BY \"$when\" DESC LIMIT 20",
-        "trigger_condition": "has(payload.line_id) && string(payload.line_id).trim() != '' && has(payload.stop_id) && string(payload.stop_id).trim() != '' && has(payload.estimate_arrive_sec) && int(payload.estimate_arrive_sec) >= 2400 && (!has(db.rows) || !dyn(db.rows).exists(r, has(r.fields.alert_key) && string(r.fields.alert_key) == (string(payload.line_id) + ':' + string(payload.stop_id))))",
-        "output_message_type": "TransitAlertEvent",
-        "transformation_expression": {
-          "$producer": "string(payload.line_id) + ':' + string(payload.stop_id) + ':DELAY'",
-          "alert_id": "'delay-' + string(payload.line_id) + '-' + string(payload.stop_id) + '-' + now()",
-          "line_id": "string(payload.line_id)",
-          "stop_id": "string(payload.stop_id)",
-          "severity": "int(payload.estimate_arrive_sec) >= 3600 ? 'CRITICAL' : 'WARNING'",
-          "alert_type": "'DELAY'",
-          "title": "'EMT Line ' + (has(payload.line_label) && string(payload.line_label) != '' ? string(payload.line_label) : string(payload.line_id)) + ' Severe Delay at Stop ' + string(payload.stop_id)",
-          "description": "'Estimated arrival at ' + (has(payload.stop_name) && string(payload.stop_name) != '' ? string(payload.stop_name) : ('Stop ' + string(payload.stop_id))) + ' is ' + string(int(payload.estimate_arrive_sec) / 60) + ' min (' + string(int(payload.estimate_arrive_sec)) + 's) via ' + string(payload.telemetry_source) + '.'",
-          "notify_whatsapp": "false",
-          "created_at": "has(payload.updated_at) && string(payload.updated_at) != '' ? string(payload.updated_at) : now()"
-        }
-      },
-      {
         "reactor_id": "madridbus-whatsapp-alert-bridge",
         "input_message_type": "TransitAlertEvent",
         "cron": "",
@@ -97,7 +77,7 @@
         "reactor_id": "madridbus-traffic-delay-alert",
         "input_message_type": "BusDelayPrediction",
         "cron": "",
-        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 300 && ((has(payload.bus_lane_coverage_pct) && double(payload.bus_lane_coverage_pct) < 0.5) || (has(payload.affected_by_incident) && bool(payload.affected_by_incident)))",
+        "trigger_condition": "has(payload.predicted_delay_sec) && int(payload.predicted_delay_sec) >= 300 && !(int(payload.predicted_delay_sec) >= 480 && has(payload.affected_by_incident) && bool(payload.affected_by_incident)) && ((has(payload.bus_lane_coverage_pct) && double(payload.bus_lane_coverage_pct) < 0.5) || (has(payload.affected_by_incident) && bool(payload.affected_by_incident)))",
         "context_query": "",
         "output_message_type": "BusDelayAlert",
         "transformation_expression": {

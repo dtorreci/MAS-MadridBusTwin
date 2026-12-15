@@ -23,6 +23,13 @@ const (
 	DefaultBuildingGridDeg = 0.01
 )
 
+// DefaultNorthCatastroURLs lists the INSPIRE 3D building archives for Alcobendas (28006)
+// and San Sebastián de los Reyes (28134).
+var DefaultNorthCatastroURLs = []string{
+	"https://www.catastro.hacienda.gob.es/INSPIRE/Buildings/28/28006-ALCOBENDAS/A.ES.SDGC.BU.28006.zip",
+	"https://www.catastro.hacienda.gob.es/INSPIRE/Buildings/28/28134-SAN%20SEBASTIAN%20DE%20LOS%20REYES/A.ES.SDGC.BU.28134.zip",
+}
+
 // BBox represents a WGS84 bounding box.
 type BBox struct {
 	MinLon float64 `json:"min_lon"`
@@ -338,25 +345,29 @@ type tileAccumulator struct {
 	features []geoJSONFeature
 }
 
-// IngestCatastro3D downloads (or reuses cached) Madrid 28900 Catastro INSPIRE ZIP,
+// IngestCatastro3D downloads (or reuses cached) Catastro INSPIRE ZIP(s) for Madrid 28900
+// and (by default) northern municipalities (Alcobendas 28006, San Sebastián de los Reyes 28134),
 // streams GML building geometries with bounded memory, transforms EPSG:25830 -> WGS84,
 // writes spatial grid tiles under <artifactsDir>/buildings_tiles/, and atomically
 // updates <artifactsDir>/buildings_index.json.
 func IngestCatastro3D(ctx context.Context, client *http.Client, artifactsDir, catastroURL string, forceRefresh bool) (*BuildingsIndex, error) {
-	if strings.TrimSpace(catastroURL) == "" {
-		catastroURL = DefaultCatastroURL
+	var urls []string
+	trimmedURL := strings.TrimSpace(catastroURL)
+	if trimmedURL == "" || trimmedURL == DefaultCatastroURL {
+		urls = append(urls, DefaultCatastroURL)
+		if !strings.EqualFold(strings.TrimSpace(os.Getenv("MADRIDBUS_INCLUDE_NORTH")), "false") {
+			urls = append(urls, DefaultNorthCatastroURLs...)
+		}
+	} else {
+		for _, part := range strings.Split(catastroURL, ",") {
+			if u := strings.TrimSpace(part); u != "" {
+				urls = append(urls, u)
+			}
+		}
 	}
-	rawPath := filepath.Join(artifactsDir, "raw", "A.ES.SDGC.BU.28900.zip")
-	zipPath, err := downloadWithCache(ctx, client, catastroURL, rawPath, forceRefresh)
-	if err != nil {
-		return nil, fmt.Errorf("catastro download failed: %w", err)
+	if len(urls) == 0 {
+		urls = []string{DefaultCatastroURL}
 	}
-
-	zr, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return nil, fmt.Errorf("catastro zip open failed: %w", err)
-	}
-	defer zr.Close()
 
 	const gridDeg = DefaultBuildingGridDeg
 	tiles := make(map[string]*tileAccumulator, 512)
@@ -472,75 +483,33 @@ func IngestCatastro3D(ctx context.Context, client *http.Client, artifactsDir, ca
 		}
 	}
 
-	// Collect GML entries (handling both direct .gml and nested .zip archives).
-	// Prefer *buildingpart*.gml when present because Madrid Catastro 28900 stores
-	// actual floor counts on BuildingPart and nil on Building.
-	var partGMLs []*zip.File
-	var fallbackGMLs []*zip.File
-	var nestedZips []*zip.File
-
-	for _, f := range zr.File {
-		lower := strings.ToLower(f.Name)
-		switch {
-		case strings.HasSuffix(lower, ".gml") && strings.Contains(lower, "buildingpart"):
-			partGMLs = append(partGMLs, f)
-		case strings.HasSuffix(lower, ".gml") && !strings.Contains(lower, "otherconstruction"):
-			fallbackGMLs = append(fallbackGMLs, f)
-		case strings.HasSuffix(lower, ".zip"):
-			nestedZips = append(nestedZips, f)
+	for idx, u := range urls {
+		baseName := filepath.Base(strings.Split(u, "?")[0])
+		if !strings.HasSuffix(strings.ToLower(baseName), ".zip") {
+			baseName = fmt.Sprintf("catastro_%d.zip", idx)
 		}
-	}
-
-	targets := partGMLs
-	if len(targets) == 0 {
-		targets = fallbackGMLs
-	}
-
-	for _, zf := range targets {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		rc, err := zf.Open()
+		rawPath := filepath.Join(artifactsDir, "raw", baseName)
+		zipPath, err := downloadWithCache(ctx, client, u, rawPath, forceRefresh)
 		if err != nil {
+			// If a secondary northern archive fails transiently while primary succeeded, log/skip only if idx > 0
+			if idx > 0 && totalBuildings > 0 {
+				continue
+			}
+			return nil, fmt.Errorf("catastro download failed (%s): %w", u, err)
+		}
+		if err := processCatastroZip(ctx, zipPath, addFeature, &totalBuildings); err != nil {
+			if idx > 0 && totalBuildings > 0 {
+				continue
+			}
 			return nil, err
-		}
-		err = streamCatastroGML(ctx, rc, addFeature)
-		_ = rc.Close()
-		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", zf.Name, err)
-		}
-	}
-
-	// Fallback to building.gml if buildingpart.gml yielded zero features
-	if totalBuildings == 0 && len(partGMLs) > 0 && len(fallbackGMLs) > 0 {
-		for _, zf := range fallbackGMLs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			rc, err := zf.Open()
-			if err != nil {
-				return nil, err
-			}
-			err = streamCatastroGML(ctx, rc, addFeature)
-			_ = rc.Close()
-			if err != nil {
-				return nil, fmt.Errorf("parse %s: %w", zf.Name, err)
-			}
-		}
-	}
-
-	// Handle nested ZIPs if Catastro wraps .gml inside inner .zip archives
-	if totalBuildings == 0 && len(nestedZips) > 0 {
-		for _, nz := range nestedZips {
-			if err := parseNestedCatastroZip(ctx, nz, addFeature); err != nil {
-				return nil, fmt.Errorf("parse nested zip %s: %w", nz.Name, err)
-			}
 		}
 	}
 
 	if totalBuildings == 0 {
-		return nil, fmt.Errorf("catastro archive %s yielded 0 building polygons", zipPath)
+		return nil, fmt.Errorf("catastro archives yielded 0 building polygons")
 	}
+
+	catastroSource := strings.Join(urls, ",")
 
 	tilesDir := filepath.Join(artifactsDir, "buildings_tiles")
 	stageDir := filepath.Join(artifactsDir, "buildings_tiles.staging")
@@ -599,7 +568,7 @@ func IngestCatastro3D(ctx context.Context, client *http.Client, artifactsDir, ca
 	_ = os.RemoveAll(oldBackup)
 
 	idx := &BuildingsIndex{
-		Source:         catastroURL,
+		Source:         catastroSource,
 		CRS:            "WGS84",
 		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
 		TotalBuildings: totalBuildings,
@@ -631,6 +600,82 @@ func IngestCatastro3D(ctx context.Context, client *http.Client, artifactsDir, ca
 	}
 
 	return idx, nil
+}
+
+func processCatastroZip(
+	ctx context.Context,
+	zipPath string,
+	addFeature func(id string, floors int, explicitHeight float64, rings [][][2]float64),
+	totalBuildings *int,
+) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("catastro zip open failed (%s): %w", zipPath, err)
+	}
+	defer zr.Close()
+
+	before := *totalBuildings
+	var partGMLs []*zip.File
+	var fallbackGMLs []*zip.File
+	var nestedZips []*zip.File
+
+	for _, f := range zr.File {
+		lower := strings.ToLower(f.Name)
+		switch {
+		case strings.HasSuffix(lower, ".gml") && strings.Contains(lower, "buildingpart"):
+			partGMLs = append(partGMLs, f)
+		case strings.HasSuffix(lower, ".gml") && !strings.Contains(lower, "otherconstruction"):
+			fallbackGMLs = append(fallbackGMLs, f)
+		case strings.HasSuffix(lower, ".zip"):
+			nestedZips = append(nestedZips, f)
+		}
+	}
+
+	targets := partGMLs
+	if len(targets) == 0 {
+		targets = fallbackGMLs
+	}
+
+	for _, zf := range targets {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			return err
+		}
+		err = streamCatastroGML(ctx, rc, addFeature)
+		_ = rc.Close()
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", zf.Name, err)
+		}
+	}
+
+	if *totalBuildings == before && len(partGMLs) > 0 && len(fallbackGMLs) > 0 {
+		for _, zf := range fallbackGMLs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			rc, err := zf.Open()
+			if err != nil {
+				return err
+			}
+			err = streamCatastroGML(ctx, rc, addFeature)
+			_ = rc.Close()
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", zf.Name, err)
+			}
+		}
+	}
+
+	if *totalBuildings == before && len(nestedZips) > 0 {
+		for _, nz := range nestedZips {
+			if err := parseNestedCatastroZip(ctx, nz, addFeature); err != nil {
+				return fmt.Errorf("parse nested zip %s: %w", nz.Name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func parseNestedCatastroZip(ctx context.Context, nz *zip.File, addFeature func(id string, floors int, explicitHeight float64, rings [][][2]float64)) error {

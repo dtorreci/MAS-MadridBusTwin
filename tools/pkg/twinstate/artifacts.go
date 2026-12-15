@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -194,9 +195,10 @@ type RouteInfo struct {
 	RouteColor    string `json:"route_color"`
 	StopsCount    int    `json:"stops_count"`
 	IsNightOwl    bool   `json:"is_night_owl"`
+	Network       string `json:"network,omitempty"`
 }
 
-// StopInfo describes one EMT GTFS stop.
+// StopInfo describes one EMT or CRTM GTFS stop.
 type StopInfo struct {
 	StopID   string   `json:"stop_id"`
 	StopCode string   `json:"stop_code,omitempty"`
@@ -206,6 +208,7 @@ type StopInfo struct {
 	StopLat  float64  `json:"stop_lat,omitempty"`
 	StopLon  float64  `json:"stop_lon,omitempty"`
 	Lines    []string `json:"lines,omitempty"`
+	Network  string   `json:"network,omitempty"`
 }
 
 // StopTimeInfo represents one scheduled stop along a trip.
@@ -847,6 +850,92 @@ func ComputeDwellWindow(arrivalSec, departureSec, segEndArrivalSec, nowSec float
 		frac = 1
 	}
 	return "MOVING", 24.5, frac
+}
+
+// LookupStop returns stop metadata from the loaded GTFS catalog.
+func (s *ArtifactStore) LookupStop(stopID string) (StopInfo, bool) {
+	if s == nil || s.gtfs == nil {
+		return StopInfo{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, st := range s.gtfs.Stops {
+		if st.StopID == stopID {
+			return st, true
+		}
+	}
+	return StopInfo{}, false
+}
+
+// UpcomingStopArrivals computes scheduled GTFS arrivals for a specific stop around now.
+func (s *ArtifactStore) UpcomingStopArrivals(now time.Time, stopID string, limit int) []StopArrival {
+	if s == nil || s.gtfs == nil || stopID == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = 12
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var stopName string
+	for _, st := range s.gtfs.Stops {
+		if st.StopID == stopID {
+			stopName = st.StopName
+			break
+		}
+	}
+
+	nowSec := now.Hour()*3600 + now.Minute()*60 + now.Second()
+	yesterday := now.AddDate(0, 0, -1)
+	var out []StopArrival
+
+	for _, tr := range s.gtfs.Trips {
+		todayActive := isServiceActive(s.gtfs.Services, tr.ServiceID, now)
+		yesterdayActive := isServiceActive(s.gtfs.Services, tr.ServiceID, yesterday)
+		if !todayActive && !yesterdayActive {
+			continue
+		}
+		for _, st := range tr.StopTimes {
+			if st.StopID != stopID {
+				continue
+			}
+			var eta int
+			if todayActive && st.ArrivalSec >= nowSec-30 && st.ArrivalSec <= nowSec+5400 {
+				eta = st.ArrivalSec - nowSec
+			} else if yesterdayActive && st.ArrivalSec >= 86400+nowSec-30 && st.ArrivalSec <= 86400+nowSec+5400 {
+				eta = st.ArrivalSec - (86400 + nowSec)
+			} else {
+				continue
+			}
+			if eta < 0 {
+				eta = 0
+			}
+			out = append(out, StopArrival{
+				StopID:            stopID,
+				StopName:          stopName,
+				LineID:            tr.LineID,
+				LineLabel:         tr.LineLabel,
+				Destination:       tr.Headsign,
+				EstimateArriveSec: eta,
+				DistanceBusM:      0,
+				VehicleID:         "gtfs-" + tr.TripID,
+				TelemetrySource:   "GTFS_SCHEDULE_TWIN",
+				UpdatedAt:         now.UTC().Format(time.RFC3339),
+			})
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].EstimateArriveSec == out[j].EstimateArriveSec {
+			return out[i].LineLabel < out[j].LineLabel
+		}
+		return out[i].EstimateArriveSec < out[j].EstimateArriveSec
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // format unused import check

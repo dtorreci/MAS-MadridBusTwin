@@ -211,3 +211,41 @@ func TestSavedStopsPersistence(t *testing.T) {
 		t.Fatalf("expected 3 saved stops after remove, got %d err=%v", len(list), err)
 	}
 }
+
+func TestMergeTwinStatePrefersFreshScheduleInterpolation(t *testing.T) {
+	dir := t.TempDir()
+	raw, _ := json.Marshal(GTFSCatalog{
+		Stops: []StopInfo{
+			{StopID: "72", StopName: "Cibeles", Lat: 40.4193, Lon: -3.6931},
+			{StopID: "85", StopName: "Atocha", Lat: 40.4083, Lon: -3.6915},
+		},
+		Trips: []TripInfo{{
+			TripID: "t-1", LineID: "001", LineLabel: "1",
+			StopTimes: []StopTimeInfo{
+				{StopID: "72", ArrivalSec: 12 * 3600, DepartureSec: 12 * 3600},
+				{StopID: "85", ArrivalSec: 12*3600 + 120, DepartureSec: 12*3600 + 120},
+			},
+		}},
+	})
+	if err := os.WriteFile(filepath.Join(dir, "gtfs_catalog.json"), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := time.LoadLocation("Europe/Madrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := []VehicleTwin{
+		{VehicleID: "emt-t-1", LineID: "001", Latitude: 1, TelemetrySource: "GTFS_SCHEDULE_TWIN"},
+		{VehicleID: "emt-t-finished", LineID: "001", Latitude: 1, TelemetrySource: "GTFS_SCHEDULE_TWIN"},
+		{VehicleID: "emt-live-1", LineID: "001", Latitude: 40.415, TelemetrySource: "LIVE_EMT_API"},
+	}
+	res := NewArtifactStore(dir).MergeTwinState(time.Date(2026, 12, 10, 12, 1, 0, 0, loc), "", nil, stale, nil, nil, nil, nil, true, "")
+	if len(res.Vehicles) != 2 {
+		t.Fatalf("expected the interpolated and the live vehicle, got %+v", res.Vehicles)
+	}
+	for _, v := range res.Vehicles {
+		if v.Latitude == 1 {
+			t.Fatalf("stale ledger schedule twin won: %+v", v)
+		}
+	}
+}
