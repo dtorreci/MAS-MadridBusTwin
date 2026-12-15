@@ -20,13 +20,14 @@ import (
 )
 
 const (
-	DefaultGTFSURL        = "http://servicios.emtmadrid.es:8080/GTFS/transitEMT.zip"
-	SyntheticDwellSec     = 20.0
-	SyntheticDepartSec    = 3.0
-	TripKeepMinSpacingSec = 1800 // 30-min spacing keeps active buses on all 237 lines 24/7 while keeping catalog fast (<1.5s load)
+	DefaultGTFSURL               = "http://servicios.emtmadrid.es:8080/GTFS/transitEMT.zip"
+	DefaultCRTMInterurbanGTFSURL = "https://www.arcgis.com/sharing/rest/content/items/885399f83408473c8d815e40c5e702b7/data"
+	SyntheticDwellSec            = 20.0
+	SyntheticDepartSec           = 3.0
+	TripKeepMinSpacingSec        = 1800 // 30-min spacing keeps active buses on all 237 lines 24/7 while keeping catalog fast (<1.5s load)
 )
 
-// RouteInfo describes one EMT GTFS line.
+// RouteInfo describes one EMT or CRTM GTFS line.
 type RouteInfo struct {
 	LineID        string `json:"line_id"`
 	LineLabel     string `json:"line_label"`
@@ -34,15 +35,18 @@ type RouteInfo struct {
 	RouteColor    string `json:"route_color"`
 	StopsCount    int    `json:"stops_count"`
 	IsNightOwl    bool   `json:"is_night_owl"`
+	Network       string `json:"network,omitempty"`
 }
 
-// StopInfo describes one EMT GTFS stop.
+// StopInfo describes one EMT or CRTM GTFS stop.
 type StopInfo struct {
 	StopID   string   `json:"stop_id"`
+	StopCode string   `json:"stop_code,omitempty"`
 	StopName string   `json:"stop_name"`
 	Lat      float64  `json:"lat"`
 	Lon      float64  `json:"lon"`
 	Lines    []string `json:"lines,omitempty"`
+	Network  string   `json:"network,omitempty"`
 }
 
 // StopTimeInfo represents one scheduled stop along a trip.
@@ -126,8 +130,12 @@ func (c *GTFSCatalog) BuildIndices() {
 // stops, shapes, calendars, and trip schedules, and atomically writes
 // <artifactsDir>/gtfs_catalog.json.
 func IngestGTFS(ctx context.Context, client *http.Client, artifactsDir, gtfsURL string, forceRefresh bool) (*GTFSCatalog, error) {
-	if strings.TrimSpace(gtfsURL) == "" {
+	trimmedURL := strings.TrimSpace(gtfsURL)
+	customGTFS := trimmedURL != "" && trimmedURL != DefaultGTFSURL
+	if trimmedURL == "" {
 		gtfsURL = DefaultGTFSURL
+	} else {
+		gtfsURL = trimmedURL
 	}
 	rawPath := filepath.Join(artifactsDir, "raw", "transitEMT.zip")
 	zipPath, err := downloadWithCache(ctx, client, gtfsURL, rawPath, forceRefresh)
@@ -203,6 +211,18 @@ func IngestGTFS(ctx context.Context, client *http.Client, artifactsDir, gtfsURL 
 		Trips:       keptTrips,
 		Services:    services,
 	}
+
+	if !customGTFS && !strings.EqualFold(strings.TrimSpace(os.Getenv("MADRIDBUS_INCLUDE_NORTH")), "false") {
+		crtmURL := strings.TrimSpace(os.Getenv("MADRIDBUS_CRTM_GTFS_URL"))
+		if crtmURL == "" {
+			crtmURL = DefaultCRTMInterurbanGTFSURL
+		}
+		if err := mergeCRTMNorthGTFS(ctx, client, artifactsDir, crtmURL, forceRefresh, cat); err != nil {
+			// Non-fatal: keep EMT catalog if CRTM feed is temporarily unreachable.
+			fmt.Fprintf(os.Stderr, "[madridbus] warning: CRTM North GTFS merge failed (%s): %v\n", crtmURL, err)
+		}
+	}
+
 	cat.BuildIndices()
 
 	data, err := json.Marshal(cat)
@@ -797,6 +817,85 @@ func ComputeDwellFSM(curArr, curDep, nextArr, evalSec float64) (dwellState strin
 	return "MOVING", 24.5, frac
 }
 
+func isHighwayStopName(name string) bool {
+	u := strings.ToUpper(name)
+	return strings.Contains(u, "CTRA.A1") ||
+		strings.Contains(u, "CTRA. A1") ||
+		strings.Contains(u, "A-1") ||
+		strings.Contains(u, "M-607") ||
+		strings.Contains(u, "CTRA.IRÚN") ||
+		strings.Contains(u, "CTRA. IRUN") ||
+		strings.Contains(u, "AUTOVÍA") ||
+		strings.Contains(u, "AUTOVIA")
+}
+
+func segmentSpeedKMH(isCRTM bool, curStop, nxtStop StopInfo, curArr, curDep, nextArr float64) float64 {
+	segDur := nextArr - curArr
+	if segDur <= 0 {
+		segDur = nextArr - curDep
+	}
+	distM := haversineMeters(curStop.Lat, curStop.Lon, nxtStop.Lat, nxtStop.Lon)
+	if segDur <= 0 || distM <= 0 {
+		if isCRTM {
+			return 60.0
+		}
+		return 28.0
+	}
+	dwellDur := math.Max(curDep-curArr, SyntheticDwellSec)
+	if dwellDur > segDur*0.45 {
+		dwellDur = segDur * 0.45
+	}
+	departDur := math.Min(SyntheticDepartSec, math.Max(0, (segDur-dwellDur)*0.3))
+	moveDur := segDur - dwellDur - departDur
+	if moveDur <= 0 {
+		moveDur = segDur
+	}
+	// Map interpolation covers 88% of segment along ~1.18x street tortuosity during moveDur.
+	kmh := ((distM * 1.04) / moveDur) * 3.6
+	if isCRTM {
+		if isHighwayStopName(curStop.StopName) && isHighwayStopName(nxtStop.StopName) {
+			if kmh < 85.0 {
+				kmh = 85.0
+			} else if kmh > 100.0 {
+				kmh = 100.0
+			}
+		} else if distM >= 1200 {
+			if kmh < 75.0 {
+				kmh = 75.0
+			} else if kmh > 100.0 {
+				kmh = 100.0
+			}
+		} else {
+			if kmh < 22.0 {
+				kmh = 22.0
+			} else if kmh > 55.0 {
+				kmh = 55.0
+			}
+		}
+	} else {
+		if isHighwayStopName(curStop.StopName) && isHighwayStopName(nxtStop.StopName) {
+			if kmh < 60.0 {
+				kmh = 60.0
+			} else if kmh > 80.0 {
+				kmh = 80.0
+			}
+		} else if distM >= 1000 {
+			if kmh < 40.0 {
+				kmh = 40.0
+			} else if kmh > 65.0 {
+				kmh = 65.0
+			}
+		} else {
+			if kmh < 24.0 {
+				kmh = 24.0
+			} else if kmh > 52.0 {
+				kmh = 52.0
+			}
+		}
+	}
+	return math.Round(kmh*10) / 10
+}
+
 // VehicleTwinPayload represents a BusVehicleTwin payload.
 type VehicleTwinPayload struct {
 	VehicleID       string  `json:"vehicle_id"`
@@ -993,6 +1092,13 @@ func (c *GTFSCatalog) interpolateTrip(tr *TripInfo, evalSec float64, nowISO stri
 		float64(nxt.ArrivalSec),
 		evalSec,
 	)
+	if dwellState == "MOVING" {
+		speedKMH = segmentSpeedKMH(
+			strings.HasPrefix(tr.LineID, "crtm_"),
+			curStop, nxtStop,
+			float64(cur.ArrivalSec), float64(cur.DepartureSec), float64(nxt.ArrivalSec),
+		)
+	}
 
 	lat, lon, brg := c.positionAlongSegment(tr.ShapeID, curStop, nxtStop, frac)
 	if dwellState == "DWELLING_AT_STOP" {
@@ -1096,4 +1202,185 @@ func bearingDegrees(lat1, lon1, lat2, lon2 float64) float64 {
 		brg += 360.0
 	}
 	return brg
+}
+
+// isNorthZoneCoreStop returns true if the stop lies within Alcobendas or San Sebastián de los Reyes.
+func isNorthZoneCoreStop(lat, lon float64) bool {
+	return lat >= 40.525 && lat <= 40.615 && lon >= -3.705 && lon <= -3.575
+}
+
+// mergeCRTMNorthGTFS downloads (or reuses cached) CRTM interurban GTFS, filters to routes
+// serving Alcobendas / San Sebastián de los Reyes, prefixes IDs with "crtm_" to avoid
+// collisions with EMT IDs, and merges them into cat.
+func mergeCRTMNorthGTFS(
+	ctx context.Context,
+	client *http.Client,
+	artifactsDir, crtmURL string,
+	forceRefresh bool,
+	cat *GTFSCatalog,
+) error {
+	rawPath := filepath.Join(artifactsDir, "raw", "crtm_interurbanos.zip")
+	zipPath, err := downloadWithCache(ctx, client, crtmURL, rawPath, forceRefresh)
+	if err != nil {
+		return err
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return err
+	}
+	defer zr.Close()
+
+	entryMap := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		entryMap[strings.ToLower(filepath.Base(f.Name))] = f
+	}
+
+	routes, routeMap, err := parseGTFSRoutes(entryMap["routes.txt"])
+	if err != nil {
+		return err
+	}
+	stops, stopMap, err := parseGTFSStops(entryMap["stops.txt"])
+	if err != nil {
+		return err
+	}
+	services, err := parseGTFSCalendars(entryMap["calendar.txt"], entryMap["calendar_dates.txt"])
+	if err != nil {
+		return err
+	}
+	shapes, err := parseGTFSShapes(ctx, entryMap["shapes.txt"])
+	if err != nil {
+		return err
+	}
+	tripMetaMap, err := parseGTFSTrips(ctx, entryMap["trips.txt"], routeMap)
+	if err != nil {
+		return err
+	}
+	keptTrips, _, _, err := parseAndCompactStopTimes(ctx, entryMap["stop_times.txt"], tripMetaMap)
+	if err != nil {
+		return err
+	}
+
+	// Identify routes that serve at least one stop in Alcobendas / San Sebastián de los Reyes.
+	northRoutes := make(map[string]bool)
+	for _, tr := range keptTrips {
+		if northRoutes[tr.LineID] {
+			continue
+		}
+		for _, st := range tr.StopTimes {
+			if s, ok := stopMap[st.StopID]; ok && isNorthZoneCoreStop(s.Lat, s.Lon) {
+				northRoutes[tr.LineID] = true
+				break
+			}
+		}
+	}
+	if len(northRoutes) == 0 {
+		return nil
+	}
+
+	usedStops := make(map[string]bool)
+	usedShapes := make(map[string]bool)
+	usedServices := make(map[string]bool)
+	routeStopSets := make(map[string]map[string]bool)
+	stopLineSets := make(map[string]map[string]bool)
+
+	for _, tr := range keptTrips {
+		if !northRoutes[tr.LineID] {
+			continue
+		}
+		prefLineID := "crtm_" + tr.LineID
+		prefShapeID := ""
+		if tr.ShapeID != "" {
+			prefShapeID = "crtm_" + tr.ShapeID
+			usedShapes[tr.ShapeID] = true
+		}
+		prefSvcID := ""
+		if tr.ServiceID != "" {
+			prefSvcID = "crtm_" + tr.ServiceID
+			usedServices[tr.ServiceID] = true
+		}
+		if routeStopSets[tr.LineID] == nil {
+			routeStopSets[tr.LineID] = make(map[string]bool)
+		}
+		prefStopTimes := make([]StopTimeInfo, 0, len(tr.StopTimes))
+		for _, st := range tr.StopTimes {
+			usedStops[st.StopID] = true
+			routeStopSets[tr.LineID][st.StopID] = true
+			if stopLineSets[st.StopID] == nil {
+				stopLineSets[st.StopID] = make(map[string]bool)
+			}
+			stopLineSets[st.StopID][tr.LineLabel] = true
+			st.StopID = "crtm_" + st.StopID
+			prefStopTimes = append(prefStopTimes, st)
+		}
+		cat.Trips = append(cat.Trips, TripInfo{
+			TripID:      "crtm_" + tr.TripID,
+			LineID:      prefLineID,
+			LineLabel:   tr.LineLabel,
+			ServiceID:   prefSvcID,
+			DirectionID: tr.DirectionID,
+			Headsign:    tr.Headsign,
+			ShapeID:     prefShapeID,
+			StopTimes:   prefStopTimes,
+		})
+	}
+
+	for _, r := range routes {
+		if !northRoutes[r.LineID] {
+			continue
+		}
+		color := "#16A34A"
+		if r.IsNightOwl {
+			color = "#6366F1"
+		}
+		cat.Routes = append(cat.Routes, RouteInfo{
+			LineID:        "crtm_" + r.LineID,
+			LineLabel:     r.LineLabel,
+			RouteLongName: r.RouteLongName,
+			RouteColor:    color,
+			StopsCount:    len(routeStopSets[r.LineID]),
+			IsNightOwl:    r.IsNightOwl,
+			Network:       "CRTM",
+		})
+	}
+
+	for _, s := range stops {
+		if !usedStops[s.StopID] {
+			continue
+		}
+		var lines []string
+		for ln := range stopLineSets[s.StopID] {
+			lines = append(lines, ln)
+		}
+		sort.Strings(lines)
+		cat.Stops = append(cat.Stops, StopInfo{
+			StopID:   "crtm_" + s.StopID,
+			StopCode: s.StopID,
+			StopName: s.StopName,
+			Lat:      s.Lat,
+			Lon:      s.Lon,
+			Lines:    lines,
+			Network:  "CRTM",
+		})
+	}
+
+	for sid, pts := range shapes {
+		if usedShapes[sid] {
+			cat.Shapes["crtm_"+sid] = pts
+		}
+	}
+	for svcID, cal := range services {
+		if usedServices[svcID] {
+			if cat.Services == nil {
+				cat.Services = make(map[string]ServiceCalendar)
+			}
+			cat.Services["crtm_"+svcID] = cal
+		}
+	}
+
+	cat.Source = cat.Source + "," + crtmURL
+	cat.RoutesCount = len(cat.Routes)
+	cat.StopsCount = len(cat.Stops)
+	cat.ShapesCount = len(cat.Shapes)
+	cat.TripsCount = len(cat.Trips)
+	return nil
 }

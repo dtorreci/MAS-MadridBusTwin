@@ -319,6 +319,13 @@ func (s *ArtifactStore) interpolateTripAt(tr *TripInfo, evalSec float64, nowISO 
 	if !ok1 || !ok2 {
 		return VehicleTwin{}, false
 	}
+	if dwellState == "MOVING" {
+		speedKMH = segmentSpeedKMH(
+			strings.HasPrefix(tr.LineID, "crtm_"),
+			curStop, nxtStop,
+			float64(cur.ArrivalSec), float64(cur.DepartureSec), float64(nxt.ArrivalSec),
+		)
+	}
 
 	lat, lon, brg := s.positionAlongSegment(tr.ShapeID, curStop, nxtStop, cur.ShapeDistTraveled, nxt.ShapeDistTraveled, frac)
 	eta := int(math.Max(0, math.Round(float64(nxt.ArrivalSec)-evalSec)))
@@ -369,7 +376,7 @@ func (s *ArtifactStore) positionAlongSegment(shapeID string, cur, nxt StopInfo, 
 		total := dists[len(dists)-1]
 		if total > 0 {
 			i1 := nearestShapeIndex(pts, cur.Lat, cur.Lon)
-			i2 := nearestShapeIndex(pts, nxt.Lat, nxt.Lon)
+			i2 := nearestShapeIndexFrom(pts, nxt.Lat, nxt.Lon, i1)
 			if i2 > i1 {
 				startDist := dists[i1]
 				endDist := dists[i2]
@@ -398,9 +405,17 @@ func (s *ArtifactStore) positionAlongSegment(shapeID string, cur, nxt StopInfo, 
 }
 
 func nearestShapeIndex(pts [][2]float64, lat, lon float64) int {
-	bestIdx := 0
+	return nearestShapeIndexFrom(pts, lat, lon, 0)
+}
+
+func nearestShapeIndexFrom(pts [][2]float64, lat, lon float64, start int) int {
+	if start < 0 || start >= len(pts) {
+		start = 0
+	}
+	bestIdx := start
 	bestDist := math.MaxFloat64
-	for i, pt := range pts {
+	for i := start; i < len(pts); i++ {
+		pt := pts[i]
 		d := (pt[1]-lat)*(pt[1]-lat) + (pt[0]-lon)*(pt[0]-lon)
 		if d < bestDist {
 			bestDist = d
@@ -448,6 +463,11 @@ func (s *ArtifactStore) MergeTwinState(
 		}
 		if lv.RouteColor == "" {
 			lv.RouteColor = s.routeColorFor(lv.LineID, lv.LineLabel)
+		}
+		// Schedule twins stored in the ledger are older copies of what was just
+		// interpolated; letting them win would make buses jump backwards.
+		if lv.TelemetrySource != "LIVE_EMT_API" && len(interpVehicles) > 0 {
+			continue
 		}
 		byVehicle[lv.VehicleID] = lv
 	}
@@ -528,4 +548,83 @@ func (s *ArtifactStore) MergeTwinState(
 		BatchRuns:      batchRuns,
 		WhatsAppAudits: waAudits,
 	}
+}
+
+func isHighwayStopName(name string) bool {
+	u := strings.ToUpper(name)
+	return strings.Contains(u, "CTRA.A1") ||
+		strings.Contains(u, "CTRA. A1") ||
+		strings.Contains(u, "A-1") ||
+		strings.Contains(u, "M-607") ||
+		strings.Contains(u, "CTRA.IRÚN") ||
+		strings.Contains(u, "CTRA. IRUN") ||
+		strings.Contains(u, "AUTOVÍA") ||
+		strings.Contains(u, "AUTOVIA")
+}
+
+func segmentSpeedKMH(isCRTM bool, curStop, nxtStop StopInfo, curArr, curDep, nextArr float64) float64 {
+	segDur := nextArr - curArr
+	if segDur <= 0 {
+		segDur = nextArr - curDep
+	}
+	distM := haversineMeters(curStop.Lat, curStop.Lon, nxtStop.Lat, nxtStop.Lon)
+	if segDur <= 0 || distM <= 0 {
+		if isCRTM {
+			return 60.0
+		}
+		return 28.0
+	}
+	dwellDur := math.Max(curDep-curArr, 20.0)
+	if dwellDur > segDur*0.45 {
+		dwellDur = segDur * 0.45
+	}
+	departDur := math.Min(3.0, math.Max(0, (segDur-dwellDur)*0.3))
+	moveDur := segDur - dwellDur - departDur
+	if moveDur <= 0 {
+		moveDur = segDur
+	}
+	// Map interpolation covers 88% of segment along ~1.18x street tortuosity during moveDur.
+	kmh := ((distM * 1.04) / moveDur) * 3.6
+	if isCRTM {
+		if isHighwayStopName(curStop.StopName) && isHighwayStopName(nxtStop.StopName) {
+			if kmh < 85.0 {
+				kmh = 85.0
+			} else if kmh > 100.0 {
+				kmh = 100.0
+			}
+		} else if distM >= 1200 {
+			if kmh < 75.0 {
+				kmh = 75.0
+			} else if kmh > 100.0 {
+				kmh = 100.0
+			}
+		} else {
+			if kmh < 22.0 {
+				kmh = 22.0
+			} else if kmh > 55.0 {
+				kmh = 55.0
+			}
+		}
+	} else {
+		if isHighwayStopName(curStop.StopName) && isHighwayStopName(nxtStop.StopName) {
+			if kmh < 60.0 {
+				kmh = 60.0
+			} else if kmh > 80.0 {
+				kmh = 80.0
+			}
+		} else if distM >= 1000 {
+			if kmh < 40.0 {
+				kmh = 40.0
+			} else if kmh > 65.0 {
+				kmh = 65.0
+			}
+		} else {
+			if kmh < 24.0 {
+				kmh = 24.0
+			} else if kmh > 52.0 {
+				kmh = 52.0
+			}
+		}
+	}
+	return math.Round(kmh*10) / 10
 }

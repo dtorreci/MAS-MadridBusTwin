@@ -819,5 +819,23 @@ func TestFetchLiveEMTStopArrivalsClampsNegativeSentinels(t *testing.T) {
 	}
 }
 
+func TestDelayAlert30MinCooldown(t *testing.T) {
+	p := &MadridBusPlugin{}
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if !p.shouldEmitDelayAlert("1:72:DELAY", "WARNING", t0) {
+		t.Fatalf("expected initial delay alert to emit")
+	}
+	if p.shouldEmitDelayAlert("1:72:DELAY", "WARNING", t0.Add(15*time.Minute)) {
+		t.Fatalf("expected duplicate WARNING within 30m cooldown to be suppressed")
+	}
+	if !p.shouldEmitDelayAlert("1:72:DELAY", "CRITICAL", t0.Add(16*time.Minute)) {
+		t.Fatalf("expected escalation to CRITICAL to emit immediately")
+	}
+	if !p.shouldEmitDelayAlert("1:72:DELAY", "CRITICAL", t0.Add(47*time.Minute)) {
+		t.Fatalf("expected delay alert after 30m cooldown to emit again")
+	}
+}
+
+
 
 

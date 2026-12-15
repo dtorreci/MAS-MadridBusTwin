@@ -2,12 +2,14 @@ const I18N = {
   es: {
     follow_btn: 'Seguir Bus',
     overview_btn: 'Vista Madrid',
+    north_zone_btn: 'Zona Norte',
     traffic_btn: 'Tráfico BPR',
     followed_bus_hdr: 'Telemetría Bus 3D',
     no_bus_selected: 'Haz clic en un bus 3D o pulsa "Seguir Bus".',
-    lines_hdr: 'Líneas EMT Madrid',
-    line_search_ph: 'Buscar línea (ej. 1, 27, C1, N1)...',
+    lines_hdr: 'Líneas EMT y CRTM',
+    line_search_ph: 'Buscar línea o municipio (ej. 1, 151, N101, Alcobendas)...',
     chip_all: 'Todas',
+    chip_crtm: 'Interurbanos',
     chip_hubs: 'Troncales',
     chip_night: 'Búhos (N*)',
     saved_stops_hdr: 'Paradas Guardadas',
@@ -78,17 +80,47 @@ const I18N = {
     alert_lbl_edge: 'Tramo',
     alert_lbl_type: 'Tipo',
     alert_yes: 'Sí',
-    alert_no: 'No'
+    alert_no: 'No',
+    status_hdr: 'Estado del Gemelo Digital',
+    layers_btn: 'Capas',
+    layers_hdr: 'Capas 3D y Leyenda',
+    layer_catastro: 'Edificios Catastro 3D',
+    layer_traffic: 'Tráfico BPR (Corredores)',
+    layer_routes: 'Rutas EMT',
+    layer_stops: 'Paradas',
+    layer_buses: 'Buses 3D',
+    legend_traffic: 'Congestión BPR',
+    tab_bus_twin: 'Bus 3D',
+    tab_traffic: 'Tráfico & ML',
+    tab_traffic_short: 'Tráfico',
+    traffic_ml_hdr: 'Observatorio BPR & ML',
+    chip_delayed: 'Con retraso ML',
+    filter_all: 'Todas',
+    filter_ml: 'ML Retrasos',
+    filter_emt: 'EMT',
+    hud_release: 'Soltar',
+    ml_obs_progress: 'Observaciones reales',
+    ml_bpr_mae: 'BPR',
+    ml_gbdt_mae: 'GBDT',
+    traffic_net_hdr: 'Red de Corredores BPR',
+    traffic_edges_lbl: 'Tramos',
+    traffic_cong_lbl: 'Congest. ≥50%',
+    traffic_inc_lbl: 'Incidencias',
+    traffic_top_hdr: 'Corredores más congestionados',
+    traffic_no_data: 'Esperando datos BPR...',
+    bus_stepper_hdr: 'Secuencia de paradas'
   },
   en: {
     follow_btn: 'Follow Bus',
     overview_btn: 'Madrid Overview',
+    north_zone_btn: 'North Zone',
     traffic_btn: 'BPR Traffic',
     followed_bus_hdr: '3D Bus Telemetry',
     no_bus_selected: 'Click a 3D bus or press "Follow Bus".',
-    lines_hdr: 'EMT Madrid Lines',
-    line_search_ph: 'Filter lines (e.g. 1, 27, C1, N1)...',
+    lines_hdr: 'EMT & CRTM Lines',
+    line_search_ph: 'Filter line or town (e.g. 1, 151, N101, Alcobendas)...',
     chip_all: 'All Lines',
+    chip_crtm: 'Interurban (CRTM)',
     chip_hubs: 'Core Hubs',
     chip_night: 'Night Owls',
     saved_stops_hdr: 'Saved Stops',
@@ -159,7 +191,35 @@ const I18N = {
     alert_lbl_edge: 'Segment',
     alert_lbl_type: 'Type',
     alert_yes: 'Yes',
-    alert_no: 'No'
+    alert_no: 'No',
+    status_hdr: 'Digital Twin Status',
+    layers_btn: 'Layers',
+    layers_hdr: '3D Layers & Legend',
+    layer_catastro: '3D Catastro Buildings',
+    layer_traffic: 'BPR Traffic Corridors',
+    layer_routes: 'EMT Routes',
+    layer_stops: 'Stops',
+    layer_buses: '3D Buses',
+    legend_traffic: 'BPR Congestion',
+    tab_bus_twin: 'Bus 3D',
+    tab_traffic: 'Traffic & ML',
+    tab_traffic_short: 'Traffic',
+    traffic_ml_hdr: 'BPR & ML Observatory',
+    chip_delayed: 'ML Delayed',
+    filter_all: 'All',
+    filter_ml: 'ML Delays',
+    filter_emt: 'EMT',
+    hud_release: 'Release',
+    ml_obs_progress: 'Real observations',
+    ml_bpr_mae: 'BPR',
+    ml_gbdt_mae: 'GBDT',
+    traffic_net_hdr: 'BPR Corridor Network',
+    traffic_edges_lbl: 'Segments',
+    traffic_cong_lbl: 'Congest. ≥50%',
+    traffic_inc_lbl: 'Incidents',
+    traffic_top_hdr: 'Most congested corridors',
+    traffic_no_data: 'Waiting for BPR data...',
+    bus_stepper_hdr: 'Stop sequence'
   }
 };
 
@@ -183,6 +243,8 @@ const state = {
   stops: [],
   shapes: {},
   vehicles: [],
+  motion: new Map(),
+  staticLayers: null,
   arrivals: [],
   alerts: [],
   trafficCorridors: [],
@@ -193,7 +255,16 @@ const state = {
   activeAlertModalItem: null,
   highlightedAlertPoint: null,
   mlMetrics: null,
+  showCatastroLayer: true,
   showTrafficLayer: true,
+  showRoutesLayer: true,
+  showStopsLayer: true,
+  showBusesLayer: true,
+  alertFilter: 'all',
+  delayedOnlyFilter: false,
+  crtmOnlyFilter: false,
+  leftTab: 'lines',
+  rightTab: 'stops',
   savedStops: [],
   buildings: { type: 'FeatureCollection', features: [] },
   telemetryMode: 'GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS',
@@ -236,6 +307,70 @@ function setCameraMode(mode) {
   renderBadges();
 }
 
+function setLeftTab(tab) {
+  state.leftTab = tab;
+  document.querySelectorAll('[data-left-tab]').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-left-tab') === tab);
+  });
+  document.querySelectorAll('[data-left-panel]').forEach(p => {
+    p.classList.toggle('active', p.getAttribute('data-left-panel') === tab);
+  });
+}
+
+function setRightTab(tab) {
+  state.rightTab = tab;
+  document.querySelectorAll('[data-right-tab]').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-right-tab') === tab);
+  });
+  document.querySelectorAll('[data-right-panel]').forEach(p => {
+    p.classList.toggle('active', p.getAttribute('data-right-panel') === tab);
+  });
+}
+
+function showMapTooltip(info, html) {
+  const tt = document.getElementById('mapTooltip');
+  if (!tt) return;
+  if (!info || !info.object || !html) {
+    tt.style.display = 'none';
+    return;
+  }
+  tt.innerHTML = html;
+  const x = Math.min(window.innerWidth - 270, Math.max(8, (info.x || 0) + 14));
+  const y = Math.min(window.innerHeight - 100, Math.max(8, (info.y || 0) + 14));
+  tt.style.left = x + 'px';
+  tt.style.top = y + 'px';
+  tt.style.display = 'block';
+}
+
+function hideMapTooltip() {
+  const tt = document.getElementById('mapTooltip');
+  if (tt) tt.style.display = 'none';
+}
+
+function updateFollowHud() {
+  const hud = document.getElementById('followHud');
+  if (!hud) return;
+  const bus = state.vehicles.find(v => v.vehicle_id === state.followedVehicleId);
+  if (!bus || state.cameraMode === 'FREE_ORBIT') {
+    hud.style.display = 'none';
+    return;
+  }
+  const lineEl = document.getElementById('followHudLine');
+  const titleEl = document.getElementById('followHudTitle');
+  const subEl = document.getElementById('followHudSub');
+  if (lineEl) {
+    lineEl.textContent = bus.line_label || bus.line_id || '--';
+    lineEl.style.background = bus.route_color || '#0ea5e9';
+  }
+  if (titleEl) {
+    titleEl.textContent = (bus.vehicle_id || '') + ' · ' + (bus.headsign || '');
+  }
+  if (subEl) {
+    subEl.textContent = Number(bus.speed_kmh || 0).toFixed(1) + ' km/h · ' + formatDwellState(bus.dwell_state);
+  }
+  hud.style.display = 'flex';
+}
+
 function renderBadges() {
   const camEl = document.getElementById('cameraModeBadge');
   if (camEl) {
@@ -255,27 +390,40 @@ function renderBadges() {
     ledEl.textContent = state.ledgerBacked ? t('ledger_yes') : t('ledger_no');
     ledEl.className = 'badge ' + (state.ledgerBacked ? 'b-ok' : 'b-warn');
   }
+  const bCount = (state.buildings && state.buildings.features) ? state.buildings.features.length : 0;
+  const summaryText = state.vehicles.length + ' buses · ' + bCount + ' 3D';
   const cntEl = document.getElementById('countsBadge');
-  if (cntEl) {
-    const bCount = (state.buildings && state.buildings.features) ? state.buildings.features.length : 0;
-    cntEl.textContent = state.vehicles.length + ' buses · ' + bCount + ' 3D';
+  if (cntEl) cntEl.textContent = summaryText;
+  const pillSummary = document.getElementById('statusPillSummary');
+  if (pillSummary) pillSummary.textContent = summaryText;
+  const dot = document.getElementById('livePulseDot');
+  if (dot) {
+    const live = state.telemetryMode === 'LIVE_EMT_API' || state.ledgerBacked;
+    dot.style.background = live ? 'var(--ok)' : 'var(--acc)';
+    dot.style.boxShadow = live ? '0 0 8px var(--ok)' : '0 0 8px var(--acc)';
   }
+  updateFollowHud();
 }
 
 function ensureCatastroLayer() {
-  if (!map || !map.isStyleLoaded()) return;
+  if (!map || (!state.styleReady && !map.isStyleLoaded())) return;
   try {
     if (!map.getSource('catastro-buildings')) {
       map.addSource('catastro-buildings', {
         type: 'geojson',
         data: state.buildings
       });
+    } else if (state.buildings) {
+      map.getSource('catastro-buildings').setData(state.buildings);
     }
     if (!map.getLayer('catastro-buildings-3d')) {
       map.addLayer({
         id: 'catastro-buildings-3d',
         type: 'fill-extrusion',
         source: 'catastro-buildings',
+        layout: {
+          visibility: state.showCatastroLayer ? 'visible' : 'none'
+        },
         paint: {
           'fill-extrusion-color': [
             'interpolate', ['linear'], ['coalesce', ['get', 'height_m'], 10],
@@ -293,9 +441,121 @@ function ensureCatastroLayer() {
   } catch (_) {}
 }
 
+function ensureStopsLayer() {
+  if (!map || (!state.styleReady && !map.isStyleLoaded())) return;
+  try {
+    if (!map.getSource('emt-stops-src')) {
+      map.addSource('emt-stops-src', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] }
+      });
+    }
+    if (!map.getLayer('emt-stops-native')) {
+      const beforeId = map.getLayer('catastro-buildings-3d') ? 'catastro-buildings-3d' : undefined;
+      map.addLayer({
+        id: 'emt-stops-native',
+        type: 'circle',
+        source: 'emt-stops-src',
+        layout: {
+          visibility: state.showStopsLayer ? 'visible' : 'none'
+        },
+        paint: {
+          'circle-pitch-alignment': 'map',
+          'circle-pitch-scale': 'map',
+          'circle-radius': [
+            'interpolate', ['linear'], ['zoom'],
+            12, ['case', ['==', ['get', 'selected'], true], 6, ['==', ['get', 'saved'], true], 5, 2.5],
+            15, ['case', ['==', ['get', 'selected'], true], 9, ['==', ['get', 'saved'], true], 7.5, 5],
+            17, ['case', ['==', ['get', 'selected'], true], 11, ['==', ['get', 'saved'], true], 9, 7.5]
+          ],
+          'circle-color': [
+            'case',
+            ['==', ['get', 'selected'], true], 'rgba(56, 189, 248, 0.25)',
+            ['==', ['get', 'saved'], true], 'rgba(245, 158, 11, 0.22)',
+            'rgba(255, 255, 255, 0.08)'
+          ],
+          'circle-stroke-color': [
+            'case',
+            ['==', ['get', 'selected'], true], '#38bdf8',
+            ['==', ['get', 'saved'], true], '#f59e0b',
+            ['==', ['get', 'is_crtm'], true], '#10b981',
+            'rgba(148, 163, 184, 0.7)'
+          ],
+          'circle-stroke-width': [
+            'case',
+            ['==', ['get', 'selected'], true], 2.5,
+            ['==', ['get', 'saved'], true], 2,
+            1.25
+          ]
+        }
+      }, beforeId);
+    }
+    if (!state.stopsEventsBound) {
+      state.stopsEventsBound = true;
+      map.on('mousemove', 'emt-stops-native', (e) => {
+        if (!e || !e.features || !e.features.length) return;
+        map.getCanvas().style.cursor = 'pointer';
+        const p = e.features[0].properties || {};
+        showMapTooltip({ x: e.point.x, y: e.point.y }, '<b>Parada ' + esc(p.stop_id) + '</b><div class="tt-sub">' + esc(p.stop_name || '') + '</div>');
+      });
+      map.on('mouseleave', 'emt-stops-native', () => {
+        map.getCanvas().style.cursor = '';
+        hideMapTooltip();
+      });
+      map.on('click', 'emt-stops-native', (e) => {
+        if (!e || !e.features || !e.features.length) return;
+        const p = e.features[0].properties || {};
+        const st = state.stops.find(s => String(s.stop_id) === String(p.stop_id)) || {
+          stop_id: p.stop_id,
+          stop_name: p.stop_name,
+          lat: Number(p.lat),
+          lon: Number(p.lon)
+        };
+        selectStopAndLoadArrivals(st);
+      });
+    }
+  } catch (_) {}
+}
+
+function syncStopsLayer() {
+  if (!map || (!state.styleReady && !map.isStyleLoaded())) return;
+  ensureStopsLayer();
+  try {
+    if (map.getLayer('emt-stops-native')) {
+      map.setLayoutProperty('emt-stops-native', 'visibility', state.showStopsLayer ? 'visible' : 'none');
+    }
+    const src = map.getSource('emt-stops-src');
+    if (!src) return;
+    const savedSet = new Set(state.savedStops.map(s => String(s.stop_id)));
+    const selId = state.selectedStopId ? String(state.selectedStopId) : '';
+    const features = [];
+    for (const st of state.stops) {
+      const lat = Number(st.lat || st.stop_lat || 0);
+      const lon = Number(st.lon || st.stop_lon || 0);
+      if (!lat || !lon) continue;
+      const id = String(st.stop_id);
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [lon, lat] },
+        properties: {
+          stop_id: id,
+          stop_name: st.stop_name || '',
+          lat,
+          lon,
+          is_crtm: id.startsWith('crtm_') || st.network === 'CRTM',
+          selected: selId !== '' && id === selId,
+          saved: savedSet.has(id)
+        }
+      });
+    }
+    src.setData({ type: 'FeatureCollection', features });
+  } catch (_) {}
+}
+
 function switchToFallbackStyle() {
   if (!map || state.fallbackStyleApplied) return;
   state.fallbackStyleApplied = true;
+  state.styleReady = false;
   try {
     map.setStyle(FALLBACK_DARK_STYLE);
   } catch (_) {}
@@ -332,8 +592,15 @@ function initMap() {
     }
   }
 
-  map.on('error', () => {
-    switchToFallbackStyle();
+  map.on('error', (e) => {
+    // Only fall back when the root basemap style itself fails to load;
+    // ignore transient tile/sprite/glyph errors once a style is active.
+    if (state.styleReady) return;
+    const style = (() => { try { return map.getStyle(); } catch (_) { return null; } })();
+    const hasBasemapLayers = style && Array.isArray(style.layers) && style.layers.length > 5;
+    if (!hasBasemapLayers && (!e || !e.sourceId)) {
+      switchToFallbackStyle();
+    }
   });
 
   map.on('styleimagemissing', (e) => {
@@ -345,21 +612,28 @@ function initMap() {
   });
 
   map.on('style.load', () => {
+    state.styleReady = true;
     ensureCatastroLayer();
+    syncStopsLayer();
   });
 
   map.on('load', () => {
+    state.styleReady = true;
     ensureCatastroLayer();
+    syncStopsLayer();
     initDeckOverlay();
     scheduleBuildingsFetch();
   });
 
-  // Fallback timer if external liberty style takes too long
+  // Fallback timer only if external liberty style itself never loaded
   setTimeout(() => {
-    if (map && !map.isStyleLoaded() && !state.fallbackStyleApplied) {
+    if (!map || state.fallbackStyleApplied || state.styleReady || map.isStyleLoaded()) return;
+    const style = (() => { try { return map.getStyle(); } catch (_) { return null; } })();
+    const hasBasemapLayers = style && Array.isArray(style.layers) && style.layers.length > 5;
+    if (!hasBasemapLayers) {
       switchToFallbackStyle();
     }
-  }, 4000);
+  }, 12000);
 
   // Genuine user interaction -> FREE_ORBIT (never triggered by programmatic easeTo/flyTo)
   ['dragstart', 'rotatestart', 'pitchstart', 'wheel'].forEach(evt => {
@@ -372,6 +646,7 @@ function initMap() {
 
   map.on('moveend', () => {
     scheduleBuildingsFetch();
+    renderDeckLayers();
   });
 }
 
@@ -430,17 +705,17 @@ function getFilteredVehicles() {
 }
 
 function renderDeckLayers() {
+  syncStopsLayer();
   if (!deckOverlay || typeof deck === 'undefined') return;
   try {
     const filteredVehicles = getFilteredVehicles();
     const shapeEntries = Object.entries(state.shapes || {}).slice(0, 80).map(([id, path]) => ({ id, path }));
-    const savedSet = new Set(state.savedStops.map(s => String(s.stop_id)));
-    const visibleStops = state.stops.slice(0, 1200);
 
     const layers = [
       new deck.PathLayer({
         id: 'osm-traffic-corridors',
         data: state.showTrafficLayer ? state.trafficCorridors : [],
+        pickable: true,
         widthUnits: 'pixels',
         getPath: d => d.path,
         getColor: d => {
@@ -465,28 +740,24 @@ function renderDeckLayers() {
         updateTriggers: {
           getColor: [state.trafficEdgeState, state.showTrafficLayer],
           getWidth: [state.trafficEdgeState, state.showTrafficLayer]
+        },
+        onHover: info => {
+          if (!info || !info.object) { hideMapTooltip(); return; }
+          const d = info.object;
+          const st = state.trafficEdgeState[d.edge_id];
+          const load = st ? Math.round(Number(st.carga_interpolada) || 0) + '%' : '--';
+          const lane = d.has_bus_lane ? 'Carril bus' : 'Mixto';
+          const inc = st && st.incident_active ? ' · <span style="color:#fca5a5">Incidente activo</span>' : '';
+          showMapTooltip(info, '<b>Tramo ' + esc(d.edge_id) + '</b><div class="tt-sub">Carga: ' + load + ' · ' + lane + inc + '</div>');
         }
       }),
       new deck.PathLayer({
         id: 'emt-routes',
-        data: shapeEntries,
+        data: state.showRoutesLayer ? shapeEntries : [],
         getPath: d => d.path,
         getColor: [56, 189, 248, 70],
         getWidth: 2.5,
         widthMinPixels: 1.5
-      }),
-      new deck.ScatterplotLayer({
-        id: 'emt-stops',
-        data: visibleStops,
-        pickable: true,
-        getPosition: d => [Number(d.lon || d.stop_lon), Number(d.lat || d.stop_lat)],
-        getRadius: d => savedSet.has(String(d.stop_id)) ? 14 : 6,
-        radiusMinPixels: 3,
-        radiusMaxPixels: 9,
-        getFillColor: d => savedSet.has(String(d.stop_id)) ? [245, 158, 11, 240] : [148, 163, 184, 150],
-        onClick: info => {
-          if (info && info.object) flyToStopObj(info.object);
-        }
       })
     ];
 
@@ -537,7 +808,7 @@ function renderDeckLayers() {
             return [148, 163, 184, 140];
           },
           onClick: info => {
-            if (info && info.object) flyToStopObj(info.object);
+            if (info && info.object) selectStopAndLoadArrivals(info.object);
           }
         }));
       }
@@ -560,10 +831,25 @@ function renderDeckLayers() {
       }));
     }
 
-    layers.push(
+    state.staticLayers = layers.slice();
+    layers.push(buildBusLayer(filteredVehicles));
+    deckOverlay.setProps({ layers });
+  } catch (_) {}
+}
+
+// Redraws only the buses, reusing the other layers between data refreshes.
+function renderVehicleFrame() {
+  if (!deckOverlay || !state.staticLayers) return;
+  try {
+    deckOverlay.setProps({ layers: [...state.staticLayers, buildBusLayer(getFilteredVehicles().slice())] });
+  } catch (_) {}
+}
+
+function buildBusLayer(filteredVehicles) {
+  return (
       new deck.PolygonLayer({
         id: 'emt-buses-3d',
-        data: filteredVehicles,
+        data: state.showBusesLayer ? filteredVehicles : [],
         extruded: true,
         wireframe: true,
         pickable: true,
@@ -572,13 +858,16 @@ function renderDeckLayers() {
         getFillColor: d => hexToRgba(d.route_color || '#38bdf8', d.vehicle_id === state.followedVehicleId ? 255 : 225),
         getLineColor: d => d.vehicle_id === state.followedVehicleId ? [255, 255, 255, 255] : [15, 23, 42, 210],
         lineWidthMinPixels: 1,
+        onHover: info => {
+          if (!info || !info.object) { hideMapTooltip(); return; }
+          const d = info.object;
+          showMapTooltip(info, '<b>L' + esc(d.line_label || d.line_id) + ' · ' + esc(d.vehicle_id) + '</b><div class="tt-sub">' + Number(d.speed_kmh || 0).toFixed(1) + ' km/h · ' + esc(formatDwellState(d.dwell_state)) + '</div>');
+        },
         onClick: info => {
           if (info && info.object) followVehicle(info.object.vehicle_id);
         }
       })
-    );
-    deckOverlay.setProps({ layers });
-  } catch (_) {}
+  );
 }
 
 function scheduleBuildingsFetch() {
@@ -694,6 +983,7 @@ async function fetchTwinState() {
 function applyTwinState(payload) {
   if (!payload || typeof payload !== 'object') return;
   state.vehicles = Array.isArray(payload.vehicles) ? payload.vehicles : [];
+  planVehicleMotion(state.vehicles, Date.now());
   state.arrivals = Array.isArray(payload.arrivals) ? payload.arrivals : [];
   state.alerts = Array.isArray(payload.alerts) ? payload.alerts : [];
   state.telemetryMode = payload.telemetry_mode || state.telemetryMode;
@@ -705,7 +995,10 @@ function applyTwinState(payload) {
   if (state.followedVehicleId && state.cameraMode !== 'FREE_ORBIT') {
     const bus = state.vehicles.find(v => v.vehicle_id === state.followedVehicleId);
     if (bus) {
-      updateCameraForFollowedBus(bus);
+      // Aim where the bus will be at the next poll so the camera glides with it.
+      const m = state.motion.get(bus.vehicle_id);
+      const ahead = m ? motionPosition(m, Date.now() + 5000) : {};
+      updateCameraForFollowedBus({ ...bus, ...ahead }, 5000);
     }
   }
   if (state.followedVehicleId && Date.now() - state.lastStatsFetchMs >= 10000) {
@@ -719,7 +1012,8 @@ function applyTwinState(payload) {
   renderDeckLayers();
 }
 
-function updateCameraForFollowedBus(bus) {
+function updateCameraForFollowedBus(bus, glideMs) {
+  const timing = glideMs ? { duration: glideMs, easing: t => t } : { duration: 850 };
   if (!bus || state.cameraMode === 'FREE_ORBIT') return;
   const targetMode = (bus.dwell_state === 'DWELLING_AT_STOP') ? 'STOP_OVERVIEW' : 'FOLLOW_CRUISE';
   setCameraMode(targetMode);
@@ -730,7 +1024,7 @@ function updateCameraForFollowedBus(bus) {
         center: [Number(bus.longitude), Number(bus.latitude)],
         zoom: 15.6,
         pitch: 42,
-        duration: 850
+        ...timing
       });
     } else {
       map.easeTo({
@@ -738,7 +1032,7 @@ function updateCameraForFollowedBus(bus) {
         zoom: 17.5,
         pitch: 60,
         bearing: Number(bus.bearing_deg) || 0,
-        duration: 850
+        ...timing
       });
     }
   } catch (_) {}
@@ -758,6 +1052,8 @@ function followVehicle(vehicleId) {
   renderFollowedBusCard();
   renderDeckLayers();
   fetchFollowedVehicleStats(true);
+  setLeftTab('bus');
+  document.getElementById('sidebarLeft')?.classList.remove('collapsed');
   if (isMobileViewport()) {
     setMobileTab('bus', true);
   }
@@ -885,6 +1181,77 @@ function flyToStopObj(stop) {
   } catch (_) {}
 }
 
+function flyToNorthZone() {
+  setCameraMode('FREE_ORBIT');
+  if (!map) return;
+  try {
+    map.flyTo({ center: [-3.635, 40.548], zoom: 13.4, pitch: 48, bearing: 10, duration: 1000 });
+  } catch (_) {}
+}
+
+async function selectStopAndLoadArrivals(stop) {
+  if (!stop || !stop.stop_id) return;
+  flyToStopObj(stop);
+  const stopID = String(stop.stop_id);
+  const box = document.getElementById('selectedStopBox');
+  if (box) {
+    const net = (String(stopID).startsWith('crtm_') || stop.network === 'CRTM') ? 'CRTM' : 'EMT';
+    box.innerHTML = '<div class="stop-card" style="border-color:rgba(56,189,248,0.45)">' +
+      '<div class="stop-hdr"><div><b>' + esc(stopID) + '</b> · ' + esc(stop.stop_name || '') + '</div>' +
+      '<span class="badge">' + esc(net) + '</span></div>' +
+      '<div style="font-size:11px;color:var(--dim);padding-top:4px">' + (state.lang === 'en' ? 'Loading live arrivals...' : 'Consultando llegadas en tiempo real...') + '</div>' +
+    '</div>';
+  }
+  setRightTab('stops');
+  document.getElementById('sidebarRight')?.classList.remove('collapsed');
+  if (isMobileViewport()) {
+    setMobileTab('stops', true);
+  }
+  try {
+    const res = await fetch('/api/v1/stops/arrives?stop_id=' + encodeURIComponent(stopID));
+    const data = await res.json();
+    renderSelectedStopCard(data, stop);
+  } catch (_) {
+    if (box) {
+      box.innerHTML = '<div class="stop-card"><div style="font-size:11px;color:#f87171">Error al consultar parada.</div></div>';
+    }
+  }
+}
+
+function renderSelectedStopCard(data, fallbackStop) {
+  const box = document.getElementById('selectedStopBox');
+  if (!box) return;
+  if (!data || !data.ok) {
+    box.innerHTML = '';
+    return;
+  }
+  const stopID = String(data.stop_id || (fallbackStop && fallbackStop.stop_id) || '');
+  const isSaved = state.savedStops.some(s => String(s.stop_id) === stopID);
+  const srcLabel = data.source === 'LIVE_CRTM' ? 'LIVE CRTM'
+    : (data.source === 'LIVE_EMT' || data.source === 'LIVE_EMT_LEDGER' ? 'LIVE EMT' : 'GTFS / BPR');
+  const srcColor = String(data.source || '').startsWith('LIVE_') ? 'background:rgba(16,185,129,0.22);color:#34d399' : '';
+  const arrs = Array.isArray(data.arrivals) ? data.arrivals.slice(0, 6) : [];
+  const arrHtml = arrs.length
+    ? arrs.map(a =>
+        '<div class="arr-row arrival-row">' +
+          '<span><span class="line-pill" style="background:' + (data.network === 'CRTM' ? '#10b981' : '#0ea5e9') + '">' + esc(a.line_label || a.line_id) + '</span> ' + esc(a.destination || '') + '</span>' +
+          '<b>' + formatETA(a.estimate_arrive_sec) + '</b>' +
+        '</div>'
+      ).join('')
+    : '<div style="font-size:11px;color:var(--dim);padding-top:4px">' + t('no_arrivals') + '</div>';
+
+  box.innerHTML = '<div class="stop-card" style="border-color:rgba(56,189,248,0.55);background:rgba(15,23,42,0.88)">' +
+    '<div class="stop-hdr">' +
+      '<div><b>' + esc(stopID) + '</b> · ' + esc(data.stop_name || '') + '</div>' +
+      '<div style="display:flex;gap:4px;align-items:center">' +
+        '<span class="badge" style="' + srcColor + '">' + esc(srcLabel) + '</span>' +
+        '<button class="sm sec" data-action="toggle-save-stop" data-stop-id="' + escAttr(stopID) + '">' + (isSaved ? t('remove_stop') : t('save_stop')) + '</button>' +
+      '</div>' +
+    '</div>' +
+    arrHtml +
+  '</div>';
+}
+
 function formatDwellSec(sec) {
   const v = Number(sec);
   if (!v || v <= 0) return '--';
@@ -984,6 +1351,28 @@ function renderFollowedBusCard() {
           ).join('')
         : '<div style="color:var(--dim);font-size:11px;padding-top:3px">' + t('analytics_no_past') + '</div>';
 
+      const rStops = Array.isArray(st.route_stops) ? st.route_stops : [];
+      const curIdx = rStops.findIndex(rs => rs.status === 'current');
+      const startIdx = curIdx > 2 ? curIdx - 2 : 0;
+      const slicedStops = rStops.slice(startIdx, startIdx + 8);
+      const stepperHtml = slicedStops.length
+        ? '<div class="kpi-sec"><div class="kpi-hdr"><span>' + t('bus_stepper_hdr') + '</span><span>' + String(rStops.length) + '</span></div>' +
+          '<div class="stop-stepper">' +
+          slicedStops.map(rs => {
+            const isCur = rs.status === 'current';
+            const isDone = rs.status === 'done';
+            const dw = Number(rs.dwell_sec) || 0;
+            const dotCol = isCur ? '#fde047' : (isDone ? (!rs.observed_live ? '#38bdf8' : (dw > 45 ? '#ef4444' : (dw >= 20 ? '#f59e0b' : '#22c55e'))) : '#475569');
+            const rightLbl = isCur ? '●' : (isDone && dw > 0 ? formatDwellSec(dw) : '');
+            return '<div class="stepper-item ' + (isCur ? 'is-current' : (isDone ? 'is-done' : '')) + '">' +
+              '<i class="stepper-dot" style="background:' + dotCol + '"></i>' +
+              '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(rs.stop_name || rs.stop_id) + '</span>' +
+              '<span class="tnum" style="flex-shrink:0;color:var(--dim)">' + esc(rightLbl) + '</span>' +
+            '</div>';
+          }).join('') +
+          '</div></div>'
+        : '';
+
       analyticsHtml =
         '<div class="kpi-sec">' +
           '<div class="kpi-hdr"><span>' + t('analytics_route_hdr') + '</span>' + modeBadge + '</div>' +
@@ -1000,6 +1389,7 @@ function renderFollowedBusCard() {
             '<span><i style="background:#38bdf8"></i>GTFS</span>' +
           '</div>' +
         '</div>' +
+        stepperHtml +
         '<div class="kpi-sec">' +
           '<div class="kpi-hdr"><span>' + t('analytics_day_hdr') + '</span>' + deltaHtml + '</div>' +
           '<div class="kpi-grid">' +
@@ -1035,22 +1425,42 @@ function renderLinesList() {
   const listEl = document.getElementById('linesList');
   const cntEl = document.getElementById('linesCountBadge');
   const q = (document.getElementById('line-filter')?.value || '').trim().toLowerCase();
+  const busCounts = {};
+  for (const v of state.vehicles) {
+    const k = String(v.line_label || v.line_id || '').toUpperCase();
+    busCounts[k] = (busCounts[k] || 0) + 1;
+  }
+  const delayedLines = new Set(
+    (state.trafficPredictions || [])
+      .filter(p => Number(p.predicted_delay_sec) >= 120)
+      .map(p => String(p.line_label || p.line_id || '').toUpperCase())
+  );
+  const isCRTM = r => String(r.network || '').toUpperCase() === 'CRTM' || String(r.line_id || '').toLowerCase().startsWith('crtm_');
   const routes = state.routes.filter(r => {
+    const key = String(r.line_label || r.line_id).toUpperCase();
+    if (state.crtmOnlyFilter && !isCRTM(r)) return false;
+    if (state.delayedOnlyFilter && !delayedLines.has(key)) return false;
     if (!q) return true;
     return String(r.line_label).toLowerCase().includes(q) ||
       String(r.line_id).toLowerCase().includes(q) ||
+      String(r.network || '').toLowerCase().includes(q) ||
       String(r.route_long_name || '').toLowerCase().includes(q);
   });
-  if (cntEl) cntEl.textContent = String(state.routes.length);
+  if (cntEl) cntEl.textContent = String(routes.length);
   if (!listEl) return;
-  listEl.innerHTML = routes.slice(0, 260).map(r => {
+  listEl.innerHTML = routes.map(r => {
     const key = String(r.line_label || r.line_id).toUpperCase();
     const checked = state.lineFilter.has(key) ? 'checked' : '';
     const color = r.route_color || (r.is_night_owl ? '#6366f1' : '#0ea5e9');
+    const activeCount = busCounts[key] || 0;
+    const crtmBadge = isCRTM(r) ? '<span class="net-badge crtm">CRTM</span>' : '';
+    const delayBadge = delayedLines.has(key) ? '<span class="badge b-warn" style="font-size:9px;padding:1px 5px">ML</span>' : '';
+    const countHtml = activeCount > 0 ? '<span class="tnum" style="font-size:10px;color:var(--dim)">' + activeCount + '</span>' : '';
     return '<label class="line-row">' +
       '<input type="checkbox" ' + checked + ' data-line-key="' + escAttr(key) + '" style="width:auto">' +
       '<span class="line-pill" style="background:' + esc(color) + '">' + esc(r.line_label || r.line_id) + '</span>' +
       '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(r.route_long_name || r.line_id) + '</span>' +
+      crtmBadge + delayBadge + countHtml +
     '</label>';
   }).join('');
 }
@@ -1066,6 +1476,8 @@ function toggleLineFilter(lineKey) {
 
 function clearLineFilter() {
   state.lineFilter.clear();
+  state.delayedOnlyFilter = false;
+  state.crtmOnlyFilter = false;
   updateLineChipsUI();
   renderLinesList();
   fetchNetwork();
@@ -1073,6 +1485,8 @@ function clearLineFilter() {
 }
 
 function presetLineFilter(arr) {
+  state.delayedOnlyFilter = false;
+  state.crtmOnlyFilter = false;
   state.lineFilter = new Set(arr.map(x => x.toUpperCase()));
   updateLineChipsUI();
   renderLinesList();
@@ -1085,9 +1499,25 @@ function presetNightFilter() {
   presetLineFilter(nights.length ? nights : ['N1', 'N2', 'N3']);
 }
 
+function toggleCRTMFilter() {
+  state.crtmOnlyFilter = !state.crtmOnlyFilter;
+  updateLineChipsUI();
+  renderLinesList();
+}
+
+function toggleDelayedFilter() {
+  state.delayedOnlyFilter = !state.delayedOnlyFilter;
+  updateLineChipsUI();
+  renderLinesList();
+}
+
 function updateLineChipsUI() {
   const all = document.getElementById('chipAll');
-  if (all) all.className = 'chip' + (state.lineFilter.size === 0 ? ' active' : '');
+  if (all) all.className = 'chip line-chip' + (state.lineFilter.size === 0 && !state.delayedOnlyFilter && !state.crtmOnlyFilter ? ' active' : '');
+  const crtm = document.getElementById('chipCRTM');
+  if (crtm) crtm.className = 'chip line-chip' + (state.crtmOnlyFilter ? ' active' : '');
+  const del = document.getElementById('chipDelayed');
+  if (del) del.className = 'chip line-chip' + (state.delayedOnlyFilter ? ' active' : '');
 }
 
 function renderStopSearch() {
@@ -1442,12 +1872,23 @@ function closeAlertModal() {
 function renderAlerts() {
   const box = document.getElementById('alertsList');
   if (!box) return;
-  const items = [];
-  (state.trafficAlerts || []).slice(0, 6).forEach(al => items.push({ kind: 'ml_alert', raw: al }));
-  (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).forEach(p => items.push({ kind: 'ml_pred', raw: p }));
-  (state.alerts || []).slice(0, 8).forEach(al => items.push({ kind: 'emt', raw: al }));
+  const allItems = [];
+  (state.trafficAlerts || []).slice(0, 6).forEach(al => allItems.push({ kind: 'ml_alert', raw: al }));
+  (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).forEach(p => allItems.push({ kind: 'ml_pred', raw: p }));
+  (state.alerts || []).slice(0, 8).forEach(al => allItems.push({ kind: 'emt', raw: al }));
 
-  items.sort((a, b) => getAlertTimestampMs(b) - getAlertTimestampMs(a));
+  allItems.sort((a, b) => getAlertTimestampMs(b) - getAlertTimestampMs(a));
+  const countBadge = document.getElementById('alertsTabCount');
+  if (countBadge) {
+    countBadge.textContent = String(allItems.length);
+    countBadge.style.display = allItems.length > 0 ? 'inline-block' : 'none';
+  }
+
+  const items = allItems.filter(it => {
+    if (state.alertFilter === 'ml') return it.kind === 'ml_alert' || it.kind === 'ml_pred';
+    if (state.alertFilter === 'emt') return it.kind === 'emt';
+    return true;
+  });
   state.renderedAlerts = items;
   if (!items.length) {
     box.innerHTML = '<div style="color:var(--dim);font-size:11px">' + t('no_alerts') + '</div>';
@@ -1542,6 +1983,8 @@ async function fetchTrafficState() {
     }
     renderDeckLayers();
     renderAlerts();
+    renderTrafficSummary();
+    renderLinesList();
   } catch (_) {}
 }
 
@@ -1565,21 +2008,86 @@ function renderMLMetrics() {
     return;
   }
   const phaseLabel = m.training_phase === 'pure_real' ? 'real' : (m.training_phase === 'hybrid' ? 'hybrid' : 'prior');
-  const bprMae = Number(m.bpr_only_mae_sec || 0).toFixed(1);
-  const gbdtMae = Number(m.gbdt_mae_sec || 0).toFixed(1);
+  const bprMae = Number(m.bpr_only_mae_sec || 0);
+  const gbdtMae = Number(m.gbdt_mae_sec || 0);
   const imp = Number(m.mae_improvement_pct || 0);
   const impText = (imp >= 0 ? '+' : '') + imp.toFixed(1) + '%';
-  const metricsText = Number(m.validation_samples || 0) > 0
-    ? ('BPR ' + bprMae + 's vs GBDT ' + gbdtMae + 's (' + impText + ')')
-    : ((m.feature_count || 19) + 'f · ' + (m.real_observations_count || 0) + ' obs');
-  el.innerHTML = '<span class="ml-phase">ML ' + esc(phaseLabel) + '</span><span>' + esc(metricsText) + '</span>';
-  el.style.display = 'flex';
+  const obs = Number(m.real_observations_count || 0);
+  const obsPct = Math.max(0, Math.min(100, Math.round((obs / 200) * 100)));
+  const maxMae = Math.max(bprMae, gbdtMae, 1);
+  const bprW = Math.round((bprMae / maxMae) * 100);
+  const gbdtW = Math.round((gbdtMae / maxMae) * 100);
+  const hasVal = Number(m.validation_samples || 0) > 0;
+
+  el.innerHTML =
+    '<div class="ml-phase-row">' +
+      '<span class="ml-phase">GBDT · ' + esc(phaseLabel) + '</span>' +
+      '<span class="badge ' + (imp >= 0 ? 'b-ok' : 'b-warn') + '">' + esc(impText) + ' MAE</span>' +
+    '</div>' +
+    '<div class="kpi-hdr"><span>' + t('ml_obs_progress') + '</span><span class="tnum">' + obs + ' / 200</span></div>' +
+    '<div class="kpi-bar"><div class="kpi-bar-fill" style="width:' + obsPct + '%"></div></div>' +
+    (hasVal
+      ? '<div class="ml-mae-compare">' +
+          '<div class="ml-bar-row"><span>' + t('ml_bpr_mae') + '</span><div class="ml-bar-track"><div class="ml-bar-fill-bpr" style="width:' + bprW + '%"></div></div><b class="ml-mae-val">' + bprMae.toFixed(1) + 's</b></div>' +
+          '<div class="ml-bar-row"><span>' + t('ml_gbdt_mae') + '</span><div class="ml-bar-track"><div class="ml-bar-fill-gbdt" style="width:' + gbdtW + '%"></div></div><b class="ml-mae-val">' + gbdtMae.toFixed(1) + 's</b></div>' +
+        '</div>'
+      : '<div style="font-size:11px;color:var(--dim)">' + (m.feature_count || 19) + ' features · ' + obs + ' obs</div>');
+  el.style.display = 'block';
+}
+
+function flyToEdge(edgeId) {
+  const corr = state.trafficCorridors.find(c => c.edge_id === edgeId);
+  if (!corr || !corr.path || !corr.path.length || !map) return;
+  const pt = corr.path[Math.floor(corr.path.length / 2)];
+  setCameraMode('FREE_ORBIT');
+  try {
+    map.flyTo({ center: [Number(pt[0]), Number(pt[1])], zoom: 15.8, pitch: 52, duration: 850 });
+  } catch (_) {}
+  if (isMobileViewport()) setMobileSheetCollapsed(true);
+}
+
+function renderTrafficSummary() {
+  const box = document.getElementById('trafficSummaryBox');
+  if (!box) return;
+  const edges = Object.values(state.trafficEdgeState || {});
+  if (!edges.length) {
+    box.innerHTML = '<div style="color:var(--dim);font-size:11px">' + t('traffic_no_data') + '</div>';
+    return;
+  }
+  const congested = edges.filter(e => Number(e.carga_interpolada) >= 50).length;
+  const incidents = edges.filter(e => Boolean(e.incident_active)).length;
+  const top = edges
+    .slice()
+    .sort((a, b) => (Number(b.carga_interpolada) || 0) - (Number(a.carga_interpolada) || 0))
+    .slice(0, 6);
+
+  box.innerHTML =
+    '<div class="kpi-hdr"><span>' + t('traffic_net_hdr') + '</span></div>' +
+    '<div class="kpi-grid">' +
+      '<div class="kpi-tile"><span>' + t('traffic_edges_lbl') + '</span><b>' + edges.length + '</b></div>' +
+      '<div class="kpi-tile"><span>' + t('traffic_cong_lbl') + '</span><b style="color:' + (congested > 0 ? 'var(--warn)' : 'var(--ok)') + '">' + congested + '</b></div>' +
+      '<div class="kpi-tile"><span>' + t('traffic_inc_lbl') + '</span><b style="color:' + (incidents > 0 ? 'var(--bad)' : 'var(--ok)') + '">' + incidents + '</b></div>' +
+    '</div>' +
+    '<div class="kpi-sec">' +
+      '<div class="kpi-hdr"><span>' + t('traffic_top_hdr') + '</span></div>' +
+      top.map(e => {
+        const load = Math.round(Number(e.carga_interpolada) || 0);
+        const cls = load >= 75 ? 'b-bad' : (load >= 50 ? 'b-warn' : 'b-ok');
+        const inc = e.incident_active ? ' · ⚠' : '';
+        return '<div class="corridor-row" data-edge-id="' + escAttr(e.edge_id) + '">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(e.edge_id) + inc + '</span>' +
+          '<span class="badge corridor-load ' + cls + '">' + load + '%</span>' +
+        '</div>';
+      }).join('') +
+    '</div>';
 }
 
 function toggleTrafficLayer() {
   state.showTrafficLayer = !state.showTrafficLayer;
+  const chk = document.getElementById('layerTraffic');
+  if (chk) chk.checked = state.showTrafficLayer;
   const btn = document.getElementById('btn-traffic-layer');
-  if (btn) btn.className = state.showTrafficLayer ? '' : 'sec';
+  if (btn) btn.className = state.showTrafficLayer ? 'sm' : 'sm sec';
   renderDeckLayers();
 }
 
@@ -1624,24 +2132,69 @@ function escAttr(s) {
   return String(s == null ? '' : s).replace(/[^a-zA-Z0-9_:\-]/g, '');
 }
 
-// Smooth client-side dead-reckoning step between server polls
+// Smooth motion: each bus glides from where it is drawn to its newest reported
+// position over roughly the time between reports. Only real positions are used
+// as targets, so the map trails the data by at most one report interval.
+const MOTION_FRAME_MS = 100;
+const MOTION_MIN_MS = 3000;
+const MOTION_MAX_MS = 25000;
+const MOTION_SNAP_METERS = 220;
+
+function motionPosition(m, now) {
+  const t = m.duration > 0 ? Math.min(1, Math.max(0, (now - m.start) / m.duration)) : 1;
+  return {
+    latitude: m.fromLat + (m.toLat - m.fromLat) * t,
+    longitude: m.fromLon + (m.toLon - m.fromLon) * t
+  };
+}
+
+function planVehicleMotion(vehicles, now) {
+  const next = new Map();
+  for (const v of vehicles) {
+    const lat = Number(v.latitude);
+    const lon = Number(v.longitude);
+    const reported = Number(v.bearing_deg) || 0;
+    let m = state.motion.get(v.vehicle_id);
+    if (!m) {
+      m = { fromLat: lat, fromLon: lon, toLat: lat, toLon: lon, start: now, duration: 0, fixAt: now, bearing: reported };
+    } else if (lat !== m.toLat || lon !== m.toLon) {
+      const cur = motionPosition(m, now);
+      const north = (lat - cur.latitude) * 111320;
+      const east = (lon - cur.longitude) * 111320 * Math.cos((lat * Math.PI) / 180);
+      const meters = Math.hypot(north, east);
+      const dtSec = Math.max(0.5, (now - m.fixAt) / 1000);
+      const snap = meters > MOTION_SNAP_METERS || (meters / dtSec) > 36;
+      m.duration = snap ? 0 : Math.min(MOTION_MAX_MS, Math.max(MOTION_MIN_MS, now - m.fixAt));
+      m.fromLat = snap ? lat : cur.latitude;
+      m.fromLon = snap ? lon : cur.longitude;
+      m.toLat = lat;
+      m.toLon = lon;
+      m.start = now;
+      m.fixAt = now;
+      // Live EMT positions carry no heading, so derive it from the movement.
+      if (reported) m.bearing = reported;
+      else if (meters > 3) m.bearing = ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360;
+    } else if (reported) {
+      m.bearing = reported;
+    }
+    Object.assign(v, motionPosition(m, now));
+    v.bearing_deg = m.bearing;
+    next.set(v.vehicle_id, m);
+  }
+  state.motion = next;
+}
+
 function stepClientInterpolation() {
-  if (!state.vehicles.length) return;
+  const now = Date.now();
   let moved = false;
-  const dt = 0.5; // seconds per step
   for (const v of state.vehicles) {
-    if (v.dwell_state === 'DWELLING_AT_STOP' || !v.speed_kmh || v.speed_kmh <= 0) continue;
-    const mps = (v.speed_kmh * 1000) / 3600;
-    const dist = mps * dt;
-    const theta = ((v.bearing_deg || 0) * Math.PI) / 180;
-    const dLat = (dist * Math.cos(theta)) / 111320;
-    const dLon = (dist * Math.sin(theta)) / (111320 * Math.cos((v.latitude * Math.PI) / 180));
-    v.latitude += dLat;
-    v.longitude += dLon;
+    const m = state.motion.get(v.vehicle_id);
+    if (!m || m.duration <= 0 || now - m.start > m.duration + MOTION_FRAME_MS) continue;
+    Object.assign(v, motionPosition(m, now));
     moved = true;
   }
   if (moved) {
-    renderDeckLayers();
+    renderVehicleFrame();
   }
 }
 
@@ -1725,20 +2278,177 @@ function bindUIEvents() {
   const byId = (id) => document.getElementById(id);
   byId('btn-follow-bus')?.addEventListener('click', () => followSelectedOrFirst());
   byId('btn-overview')?.addEventListener('click', () => resetMadridOverview());
+  byId('btn-north-zone')?.addEventListener('click', () => flyToNorthZone());
   byId('btn-traffic-layer')?.addEventListener('click', () => toggleTrafficLayer());
   byId('langSel')?.addEventListener('change', (e) => setLang(e.target.value));
   byId('line-filter')?.addEventListener('input', () => renderLinesList());
   byId('chipAll')?.addEventListener('click', () => clearLineFilter());
+  byId('chipCRTM')?.addEventListener('click', () => toggleCRTMFilter());
   byId('chipHub')?.addEventListener('click', () => presetLineFilter(['1', '27', 'C1', 'C2', '14', '203']));
   byId('chipNight')?.addEventListener('click', () => presetNightFilter());
+  byId('chipDelayed')?.addEventListener('click', () => toggleDelayedFilter());
   byId('stopSearchInp')?.addEventListener('input', () => renderStopSearch());
   byId('testWaBtn')?.addEventListener('click', () => sendTestWhatsApp());
+  byId('followHudOverviewBtn')?.addEventListener('click', () => resetMadridOverview());
+
+  // Collapsible sidebars
+  byId('toggleLeftRail')?.addEventListener('click', () => {
+    const el = byId('sidebarLeft');
+    if (!el) return;
+    const collapsed = el.classList.toggle('collapsed');
+    byId('toggleLeftRail').textContent = collapsed ? '›' : '‹';
+  });
+  byId('toggleRightRail')?.addEventListener('click', () => {
+    const el = byId('sidebarRight');
+    if (!el) return;
+    const collapsed = el.classList.toggle('collapsed');
+    document.body.classList.toggle('right-collapsed', collapsed);
+    byId('toggleRightRail').textContent = collapsed ? '‹' : '›';
+  });
+
+  // On-screen Map Navigation Controls
+  byId('navPanUp')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.panBy([0, -140], { duration: 240 });
+  });
+  byId('navPanDown')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.panBy([0, 140], { duration: 240 });
+  });
+  byId('navPanLeft')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.panBy([-140, 0], { duration: 240 });
+  });
+  byId('navPanRight')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.panBy([140, 0], { duration: 240 });
+  });
+  byId('navResetNorth')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.easeTo({ bearing: 0, pitch: 52, duration: 420 });
+  });
+  byId('navZoomIn')?.addEventListener('click', () => {
+    if (map) map.zoomIn({ duration: 220 });
+  });
+  byId('navZoomOut')?.addEventListener('click', () => {
+    if (map) map.zoomOut({ duration: 220 });
+  });
+  byId('navRotateLeft')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.easeTo({ bearing: map.getBearing() - 30, duration: 260 });
+  });
+  byId('navRotateRight')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    map.easeTo({ bearing: map.getBearing() + 30, duration: 260 });
+  });
+  byId('navTiltToggle')?.addEventListener('click', () => {
+    if (!map) return;
+    setCameraMode('FREE_ORBIT');
+    const next = map.getPitch() > 25 ? 0 : 54;
+    map.easeTo({ pitch: next, duration: 320 });
+  });
+
+  // Segmented desktop tabs
+  document.querySelectorAll('[data-left-tab]').forEach(btn => {
+    btn.addEventListener('click', () => setLeftTab(btn.getAttribute('data-left-tab')));
+  });
+  document.querySelectorAll('[data-right-tab]').forEach(btn => {
+    btn.addEventListener('click', () => setRightTab(btn.getAttribute('data-right-tab')));
+  });
+
+  // Status & Layers popovers
+  byId('statusPillBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = byId('statusPopover');
+    const layersPop = byId('layersPopover');
+    if (layersPop) layersPop.style.display = 'none';
+    if (!pop) return;
+    const open = pop.style.display !== 'block';
+    pop.style.display = open ? 'block' : 'none';
+    byId('statusPillBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  byId('btn-layers')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = byId('layersPopover');
+    const statusPop = byId('statusPopover');
+    if (statusPop) statusPop.style.display = 'none';
+    if (!pop) return;
+    const open = pop.style.display !== 'block';
+    pop.style.display = open ? 'block' : 'none';
+    byId('btn-layers').setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  byId('layersCloseBtn')?.addEventListener('click', () => {
+    const pop = byId('layersPopover');
+    if (pop) pop.style.display = 'none';
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#statusPopover') && !e.target.closest('#statusPillBtn')) {
+      const sp = byId('statusPopover');
+      if (sp) sp.style.display = 'none';
+    }
+    if (!e.target.closest('#layersPopover') && !e.target.closest('#btn-layers')) {
+      const lp = byId('layersPopover');
+      if (lp) lp.style.display = 'none';
+    }
+  });
+
+  // Layer toggles
+  byId('layerCatastro')?.addEventListener('change', (e) => {
+    state.showCatastroLayer = Boolean(e.target.checked);
+    if (map && map.getLayer('catastro-buildings-3d')) {
+      map.setLayoutProperty('catastro-buildings-3d', 'visibility', state.showCatastroLayer ? 'visible' : 'none');
+    }
+  });
+  byId('layerTraffic')?.addEventListener('change', (e) => {
+    state.showTrafficLayer = Boolean(e.target.checked);
+    const btn = byId('btn-traffic-layer');
+    if (btn) btn.className = state.showTrafficLayer ? 'sm' : 'sm sec';
+    renderDeckLayers();
+  });
+  byId('layerRoutes')?.addEventListener('change', (e) => {
+    state.showRoutesLayer = Boolean(e.target.checked);
+    renderDeckLayers();
+  });
+  byId('layerStops')?.addEventListener('change', (e) => {
+    state.showStopsLayer = Boolean(e.target.checked);
+    renderDeckLayers();
+  });
+  byId('layerBuses')?.addEventListener('change', (e) => {
+    state.showBusesLayer = Boolean(e.target.checked);
+    renderDeckLayers();
+  });
+
+  // Alert filter chips & traffic corridor click
+  document.querySelectorAll('[data-alert-filter]').forEach(chip => {
+    chip.addEventListener('click', () => {
+      state.alertFilter = chip.getAttribute('data-alert-filter') || 'all';
+      document.querySelectorAll('[data-alert-filter]').forEach(c => {
+        c.classList.toggle('active', c === chip);
+      });
+      renderAlerts();
+    });
+  });
+  byId('trafficSummaryBox')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.corridor-row[data-edge-id]');
+    if (row) flyToEdge(row.getAttribute('data-edge-id'));
+  });
 
   byId('linesList')?.addEventListener('change', (e) => {
     const inp = e.target.closest('input[data-line-key]');
     if (inp) toggleLineFilter(inp.getAttribute('data-line-key'));
   });
   byId('stopSearchResults')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action="toggle-save-stop"]');
+    if (btn) toggleSaveStop(btn.getAttribute('data-stop-id'));
+  });
+  byId('selectedStopBox')?.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-action="toggle-save-stop"]');
     if (btn) toggleSaveStop(btn.getAttribute('data-stop-id'));
   });
@@ -1829,8 +2539,8 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchMLMetrics();
   fetchSavedStops().then(() => fetchTwinState());
   fetchBuildingsForViewport();
-  setInterval(fetchTwinState, 5000);
+  setInterval(fetchTwinState, 3000);
   setInterval(fetchTrafficState, 15000);
   setInterval(fetchMLMetrics, 30000);
-  setInterval(stepClientInterpolation, 500);
+  setInterval(stepClientInterpolation, MOTION_FRAME_MS);
 });

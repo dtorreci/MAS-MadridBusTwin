@@ -1,5 +1,34 @@
 # AGENTS.md — Agent Context & Engineering Guide for `MAS-MadridBusTwin`
 
+## AVISO OBLIGATORIO — Actualización a Bindu 1.0.6
+
+Bindu ha sido actualizado a la versión **1.0.6** (`release_label=1.0.6`, `build_sha=db3f23fe`).
+Antes de modificar, validar o desplegar esta solución, **todos los agentes deben leer y atenerse estrictamente a toda la documentación oficial de Bindu 1.0.6**:
+
+- Índice de documentación por perfil: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/Bindu Docs Navigation by Profile.md`
+- Guía maestra para agentes: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/AGENTS.md`
+- Documentación completa de la release: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/` y `/home/dtorreci/.bindu/root/releases/1.0.6/README.md`
+- SDK oficial BPR Go: `/home/dtorreci/.bindu/root/releases/1.0.6/sdk/`
+
+## REGLA DURA — Convivencia: tu solución no puede degradar a las demás
+
+Todas las soluciones comparten motor, colas y ledger. Una regla lenta o una ráfaga
+tuya puede hacer que OTRAS soluciones pierdan entregas, y tus pruebas en solitario
+no lo mostrarán. Detalle: ../BINDU_CONVIVENCIA.md
+
+1. context_query: filtra por "$type", usa LIMIT ≤ 100 y no envuelvas "$when" ni
+   "$arriveTime" en datetime(). Objetivo: ≤ 50 ms la consulta, p95 ≤ 25 ms la regla.
+2. No pongas context_query en reglas de tipos que llegan en bloque.
+3. Presupuesto de ráfaga: mensajes del bloque × coste por mensaje ≤ 1 s.
+4. Los plugins emiten solo lo que ha cambiado, y reparten los lotes en el tiempo.
+5. Antes de dar un cambio por bueno, ejecútalo con el resto del ecosistema activo y
+   comprueba que no aparecen timeouts nuevos ("channel full") en ningún tipo.
+6. Si no puedes cumplirlo, no despliegues: avisa al usuario. Tampoco lo resuelvas
+   recortando información sin su permiso.
+
+No arregles soluciones existentes que la incumplan sin que el usuario lo pida: se
+conservan como caso de reproducción.
+
 > **Purpose:** This file gives AI coding agents and autonomous collaborators an immediate, accurate mental model of what `MAS-MadridBusTwin` does, how it is structured, its non-negotiable architectural invariants, and how to build, test, and validate changes safely.
 
 ---

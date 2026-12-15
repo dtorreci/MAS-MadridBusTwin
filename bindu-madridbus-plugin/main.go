@@ -212,7 +212,7 @@ func (p *MadridBusPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.Mess
 	if !p.tickInFlight.CompareAndSwap(false, true) {
 		return nil, nil
 	}
-	tickCtx, cancel := context.WithTimeout(p.lifecycleCtx(), 10*time.Second)
+	tickCtx, cancel := context.WithTimeout(p.lifecycleCtx(), 15*time.Second)
 	p.bgWG.Add(1)
 	go func() {
 		defer p.bgWG.Done()
@@ -226,7 +226,7 @@ func (p *MadridBusPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.Mess
 			}
 			return
 		}
-		for _, m := range msgs {
+		for i, m := range msgs {
 			if tickCtx.Err() != nil {
 				return
 			}
@@ -236,6 +236,16 @@ func (p *MadridBusPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.Mess
 						ctx.Logger().Printf("[bindu-madridbus-plugin] async emit %s error: %v", m.Type, err)
 					}
 					return
+				}
+			}
+			// Spread bursts across time to respect Bindu coexistence mailbox budgets (~1.5s for 150 msgs).
+			if (i+1)%5 == 0 && i+1 < len(msgs) {
+				t := time.NewTimer(50 * time.Millisecond)
+				select {
+				case <-tickCtx.Done():
+					t.Stop()
+					return
+				case <-t.C:
 				}
 			}
 		}
@@ -415,8 +425,13 @@ func (p *MadridBusPlugin) executeBatchAsync(
 	info := sdkCtx.Info()
 
 	if cat != nil {
-		for _, r := range cat.Routes {
+		lifeCtx := p.lifecycleCtx()
+		for i, r := range cat.Routes {
+			if lifeCtx.Err() != nil {
+				break
+			}
 			pl := map[string]any{
+				"$producer":       r.LineID,
 				"line_id":         r.LineID,
 				"line_label":      r.LineLabel,
 				"route_long_name": r.RouteLongName,
@@ -429,6 +444,15 @@ func (p *MadridBusPlugin) executeBatchAsync(
 			if err := sdkCtx.Emit("BusLineCatalog", pl); err != nil {
 				sdkCtx.Logger().Printf("[bindu-madridbus-plugin] emit BusLineCatalog(%s) error: %v", r.LineID, err)
 				break
+			}
+			if (i+1)%5 == 0 && i+1 < len(cat.Routes) {
+				t := time.NewTimer(25 * time.Millisecond)
+				select {
+				case <-lifeCtx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
 			}
 		}
 	}
@@ -710,6 +734,44 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 				"updated_at":          a.UpdatedAt,
 			},
 		})
+		if estSec >= 2400 && strings.TrimSpace(a.LineID) != "" && strings.TrimSpace(a.StopID) != "" {
+			delayKey := a.LineID + ":" + a.StopID + ":DELAY"
+			severity := "WARNING"
+			if estSec >= 3600 {
+				severity = "CRITICAL"
+			}
+			if p.shouldEmitDelayAlert(delayKey, severity, nowObs) {
+				lineLabel := strings.TrimSpace(a.LineLabel)
+				if lineLabel == "" {
+					lineLabel = a.LineID
+				}
+				stopLabel := strings.TrimSpace(a.StopName)
+				if stopLabel == "" {
+					stopLabel = "Stop " + a.StopID
+				}
+				createdAt := strings.TrimSpace(a.UpdatedAt)
+				if createdAt == "" {
+					createdAt = nowObs.Format(time.RFC3339)
+				}
+				out = append(out, sdk.Message{
+					Type: "TransitAlertEvent",
+					Payload: map[string]any{
+						"$producer":       delayKey,
+						"$when":           createdAt,
+						"$id":             "delay:" + a.LineID + ":" + a.StopID + ":" + createdAt,
+						"alert_id":        "delay-" + a.LineID + "-" + a.StopID + "-" + createdAt,
+						"line_id":         a.LineID,
+						"stop_id":         a.StopID,
+						"severity":        severity,
+						"alert_type":      "DELAY",
+						"title":           fmt.Sprintf("EMT Line %s Severe Delay at Stop %s", lineLabel, a.StopID),
+						"description":     fmt.Sprintf("Estimated arrival at %s is %d min (%ds) via %s.", stopLabel, estSec/60, estSec, a.TelemetrySource),
+						"notify_whatsapp": false,
+						"created_at":      createdAt,
+					},
+				})
+			}
+		}
 	}
 
 	// Collect parallel keyless GTFS-RT servicealerts/proto result with a bounded 1500ms wait
@@ -838,6 +900,10 @@ func shouldEmitCached(mu *sync.Mutex, cache *map[string]alertDigest, key, sig st
 
 func (p *MadridBusPlugin) shouldEmitAlert(key, sig string, now time.Time) bool {
 	return shouldEmitCached(&p.alertMu, &p.alertLastSent, key, sig, now, 15*time.Minute, 30*time.Minute, 2000)
+}
+
+func (p *MadridBusPlugin) shouldEmitDelayAlert(key, severity string, now time.Time) bool {
+	return shouldEmitCached(&p.alertMu, &p.alertLastSent, key, severity, now, 30*time.Minute, 60*time.Minute, 2000)
 }
 
 func (p *MadridBusPlugin) shouldEmitVehicle(key, sig string, now time.Time) bool {

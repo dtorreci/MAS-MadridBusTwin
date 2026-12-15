@@ -453,6 +453,107 @@ func ParseIncidents(raw []byte) []IncidentPoint {
 	return nil
 }
 
+// ParseDGTDatex2Incidents parses DGT DATEX II v3.7 SituationPublication XML and
+// returns road incidents located inside the Madrid + North Corridor (A-1/M-607/M-40/M-50) bbox.
+func ParseDGTDatex2Incidents(raw []byte) []IncidentPoint {
+	dec := xml.NewDecoder(strings.NewReader(string(raw)))
+	var out []IncidentPoint
+	seen := make(map[string]struct{})
+
+	inRecord := false
+	var recID, roadName, causeType, severity, latStr, lonStr string
+	var currentElem string
+
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := t.Name.Local
+			if name == "situationRecord" {
+				inRecord = true
+				recID, roadName, causeType, severity, latStr, lonStr = "", "", "", "", "", ""
+				for _, a := range t.Attr {
+					if a.Name.Local == "id" {
+						recID = strings.TrimSpace(a.Value)
+						break
+					}
+				}
+			} else if inRecord {
+				currentElem = name
+			}
+		case xml.CharData:
+			if !inRecord || currentElem == "" {
+				continue
+			}
+			val := strings.TrimSpace(string(t))
+			if val == "" {
+				continue
+			}
+			switch currentElem {
+			case "roadName":
+				if roadName == "" {
+					roadName = val
+				}
+			case "causeType":
+				if causeType == "" {
+					causeType = val
+				}
+			case "severity":
+				if severity == "" {
+					severity = val
+				}
+			case "latitude":
+				if latStr == "" {
+					latStr = val
+				}
+			case "longitude":
+				if lonStr == "" {
+					lonStr = val
+				}
+			}
+		case xml.EndElement:
+			name := t.Name.Local
+			if name == currentElem {
+				currentElem = ""
+			}
+			if name == "situationRecord" && inRecord {
+				inRecord = false
+				lat, err1 := strconv.ParseFloat(strings.ReplaceAll(latStr, ",", "."), 64)
+				lon, err2 := strconv.ParseFloat(strings.ReplaceAll(lonStr, ",", "."), 64)
+				if err1 == nil && err2 == nil && lat >= 40.31 && lat <= 40.65 && lon >= -3.88 && lon <= -3.50 {
+					id := recID
+					if id == "" {
+						id = fmt.Sprintf("dgt-%.4f-%.4f", lat, lon)
+					}
+					if _, dup := seen[id]; !dup {
+						seen[id] = struct{}{}
+						title := strings.TrimSpace(strings.Join([]string{roadName, causeType}, " - "))
+						title = strings.Trim(title, " -")
+						if title == "" {
+							title = "Incidencia DGT"
+						}
+						sev := strings.ToUpper(strings.TrimSpace(severity))
+						if sev == "" {
+							sev = "INCIDENT"
+						}
+						out = append(out, IncidentPoint{
+							ID:       "dgt-" + id,
+							Title:    title,
+							Severity: sev,
+							Lat:      lat,
+							Lon:      lon,
+						})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 type CycleResult struct {
 	NormalizedSensors []SensorReading
 	AllEdges          []EdgeTrafficState

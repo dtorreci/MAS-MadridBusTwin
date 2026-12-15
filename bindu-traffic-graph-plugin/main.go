@@ -23,6 +23,7 @@ const (
 	DefaultGraphPath       = "/home/dtorreci/solutions/MAS-MadridBusTwin/data/artifacts/traffic/madrid_traffic_graph.json"
 	DefaultPMXMLURL        = "https://informo.madrid.es/informo/tmadrid/pm.xml"
 	DefaultIncidentsXMLURL = "https://datos.madrid.es/egob/catalogo/202062-0-trafico-incidencias-viapublica.xml"
+	DefaultDGTIncidentsURL = "https://nap.dgt.es/datex2/v3/dgt/SituationPublication/datex2_v37.xml"
 	MaxSnapshotSensors     = 250
 	MaxCorridorDeltaEdges  = 200
 	MaxDelayPredictions    = 50
@@ -44,9 +45,10 @@ type cachedLinePred struct {
 
 type TrafficGraphPlugin struct {
 	graphPath    string
-	pmURL        string
-	incidentsURL string
-	httpClient   *http.Client
+	pmURL           string
+	incidentsURL    string
+	dgtIncidentsURL string
+	httpClient      *http.Client
 
 	mlModelPath       string
 	obsLogger         *MLObservationLogger
@@ -69,6 +71,9 @@ type TrafficGraphPlugin struct {
 	latestPredByLine map[string]cachedLinePred
 	vehicleMarks     map[string]vehicleStopMark
 
+	predMu       sync.Mutex
+	predLastSent map[string]predDigest
+
 	shutdownMu sync.Mutex
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -88,6 +93,12 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 	if incURL == "" {
 		incURL = DefaultIncidentsXMLURL
 	}
+	dgtIncURL := strings.TrimSpace(os.Getenv("MADRIDTRAFFIC_DGT_INCIDENTS_URL"))
+	if dgtIncURL == "" {
+		dgtIncURL = DefaultDGTIncidentsURL
+	} else if strings.EqualFold(dgtIncURL, "none") || strings.EqualFold(dgtIncURL, "false") {
+		dgtIncURL = ""
+	}
 	mlModelPath := strings.TrimSpace(os.Getenv("MADRIDTRAFFIC_ML_MODEL_PATH"))
 	if mlModelPath == "" {
 		mlModelPath = DefaultMLModelPath
@@ -105,6 +116,7 @@ func NewTrafficGraphPlugin() *TrafficGraphPlugin {
 		graphPath:         graphPath,
 		pmURL:             pmURL,
 		incidentsURL:      incURL,
+		dgtIncidentsURL:   dgtIncURL,
 		mlModelPath:       mlModelPath,
 		obsLogger:         NewMLObservationLogger(mlObsPath),
 		dwellCache:        NewDwellStatsCache(vehicleStatsPath),
@@ -224,7 +236,7 @@ func (p *TrafficGraphPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.M
 			}
 			return
 		}
-		for _, m := range msgs {
+		for i, m := range msgs {
 			if tickCtx.Err() != nil {
 				return
 			}
@@ -234,6 +246,16 @@ func (p *TrafficGraphPlugin) OnTrigger(ctx *sdk.Context, _ sdk.Trigger) ([]sdk.M
 						ctx.Logger().Printf("[bindu-traffic-graph-plugin] emit %s error: %v", m.Type, err)
 					}
 					return
+				}
+			}
+			// Spread bursts across time to respect Bindu coexistence mailbox budgets (~0.5s for 50 msgs).
+			if (i+1)%5 == 0 && i+1 < len(msgs) {
+				t := time.NewTimer(50 * time.Millisecond)
+				select {
+				case <-tickCtx.Done():
+					t.Stop()
+					return
+				case <-t.C:
 				}
 			}
 		}
@@ -614,6 +636,11 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 			incidents = ParseIncidents(incRaw)
 		}
 	}
+	if p.dgtIncidentsURL != "" {
+		if dgtRaw, err := p.fetchBytes(ctx, p.dgtIncidentsURL); err == nil {
+			incidents = append(incidents, ParseDGTDatex2Incidents(dgtRaw)...)
+		}
+	}
 
 	mlModel, freshMetrics := p.ensureMLModelLoaded(sdkCtx)
 	now := time.Now().UTC()
@@ -695,6 +722,12 @@ func (p *TrafficGraphPlugin) runTrafficCycle(ctx context.Context, sdkCtx *sdk.Co
 		preds = preds[:MaxDelayPredictions]
 	}
 	for _, pr := range preds {
+		predKey := pr.BusID + ":" + pr.TargetStopID
+		delayBucket := (pr.PredictedDelaySec + 15) / 30 * 30
+		predSig := fmt.Sprintf("%d|%s|%t|%s", delayBucket, pr.AlertCategory, pr.AffectedByIncident, pr.MLModelVersion)
+		if !p.shouldEmitPrediction(predKey, predSig, now) {
+			continue
+		}
 		bnJSON, _ := json.Marshal(pr.BottleneckEdges)
 		streetsJSON, _ := json.Marshal(pr.MatchedStreets)
 		out = append(out, sdk.Message{
@@ -758,6 +791,31 @@ func buildMLModelMetricsPayload(m *MLModelMetricsReport, now time.Time) map[stri
 		"dwell_feature_enabled":   m.DwellFeatureEnabled,
 		"trained_at_utc":          m.TrainedAtUTC,
 	}
+}
+
+type predDigest struct {
+	sig    string
+	sentAt time.Time
+}
+
+func (p *TrafficGraphPlugin) shouldEmitPrediction(key, sig string, now time.Time) bool {
+	p.predMu.Lock()
+	defer p.predMu.Unlock()
+	if p.predLastSent == nil {
+		p.predLastSent = make(map[string]predDigest)
+	}
+	if prev, ok := p.predLastSent[key]; ok && prev.sig == sig && now.Sub(prev.sentAt) < 15*time.Minute {
+		return false
+	}
+	p.predLastSent[key] = predDigest{sig: sig, sentAt: now}
+	if len(p.predLastSent) > 2000 {
+		for k, v := range p.predLastSent {
+			if now.Sub(v.sentAt) > 60*time.Minute {
+				delete(p.predLastSent, k)
+			}
+		}
+	}
+	return true
 }
 
 func locagramLineSegment(label, id string) string {
