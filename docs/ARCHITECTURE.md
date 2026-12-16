@@ -1,12 +1,12 @@
 # MAS-MadridBusTwin — Technical Architecture & Engineering Dossier
 
-> **Solution ID:** `madrid-bus-twin-mas` | **Version:** `1.3.0` | **Platform:** Bindu Sovereign AI Fabric `v0.52.520` | **Core Stack:** Pure Go Stdlib + `bindunet/sdk` + MapLibre GL JS `4.7.1` + deck.gl `9.0.35`
+> **Solution ID:** `madrid-bus-twin-mas` | **Version:** `1.3.0` | **Platform:** Bindu Sovereign AI Fabric `1.0.8` | **Core Stack:** Pure Go Stdlib + `bindunet/sdk` + MapLibre GL JS `4.7.1` + deck.gl `9.0.35`
 
 ---
 
 ## 1. Executive Summary
 
-**MAS-MadridBusTwin** is a declarative, event-driven **3D Urban Digital Twin & Predictive Transit Multi-Agent System** for the city of Madrid, built natively on **Bindu (`v0.52.520`)**.
+**MAS-MadridBusTwin** is a declarative, event-driven **3D Urban Digital Twin & Predictive Transit Multi-Agent System** for the city of Madrid, built natively on **Bindu (`1.0.8`)**.
 
 Instead of relying on monolithic batch ETL scripts, external Python ML runtimes, or heavy third-party GIS/CGO dependencies, the entire platform is implemented in **pure Go standard library** (plus `bindunet/sdk`) and **declarative Bindu JSON artifacts** (`MessageTypes`, `CEL Reactors`, `REST Reactors`, `Dashboards`, `MASSolutionSet`).
 
@@ -25,9 +25,12 @@ Instead of relying on monolithic batch ETL scripts, external Python ML runtimes,
 4. **Pure-Go GBDT ML Delay Predictor with Online Auto-Retraining & EMT Alert Fusion:**
    - Extracts a **19-feature vector** (`DelayMLFeatures` in `ml_predictor.go`) combining BPR physics, corridor traffic percentiles (`mean`, `p90`, `max`, `ring`, `delta_carga_15m`), bus-lane coverage, Informo incidents, cyclical time-of-day (`sin`/`cos`), **observed route & daily stop dwell times** (`route_avg_dwell_sec`, `daily_avg_dwell_sec` from `vehicle_daily_stats.json`), and **5 Spanish NLP alert-fusion features** (`alert_fusion.go`: `manifestacion`, `acto_religioso`, `corte_obras`, `evento_deportivo`, `evento_sociocultural`, `incidente`, `desvio`), emitting temporal hold-out BPR-vs-GBDT evaluation (`MLModelMetrics`).
    - Runs a **35-tree Gradient Boosted Decision Tree (`GBDT`)** (`max_depth=4`, `lr=0.08`) in pure Go (`ml_trainer.go`), bootstrapping from a 1,400-sample Madrid domain prior and automatically retraining in the background as real `BusStopArrival` observations accumulate in `ml_observations.jsonl` (`>= 50` initial, every `+100` observations, `10 min` cooldown, pure real data at `>= 200` samples), with atomic model replacement (`delay_ml_model.json`).
-5. **Hardened BFF Gateway & Self-Hosted 3D WebGL Viewer (`127.0.0.1:8789`):**
-   - `madridbus-gateway` isolates Bindu credentials and SQL endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** and **deck.gl `9.0.35`** locally with **SRI SHA-384** hashes and strict `script-src 'self'` CSP, and supports `--public-readonly` mode for safe exposure via Cloudflare Tunnel.
-   - Interactive 3D UI with `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, real-time corridor traffic overlay, ML delay badges, per-vehicle route/daily dwell analytics, multi-line filters, and saved-stop ETAs.
+5. **Semantic AI Reactors & Guarded BFF Assistant (Bindu `1.0.8`):**
+   - Two `AISemanticReactorSet` reactors (`poc_semantic_reactor_config.json`): `madridbus-delay-semantic-advisor` (`BusDelayAlert` → `BusDelayAdvisory`) and `madridbus-interactive-query-advisor` (`BusQueryRequest` → `BusQueryReply`), defaulting to local **Ollama** (`qwen2.5:0.5b` / `qwen2.5:3b`) and supporting **OpenAI**, **Anthropic Claude** (`/v1/messages`), or **Google Gemini** via Bindu's encrypted vault (`secret:<KEY>`).
+   - `madridbus-gateway` enriches queries with deterministic GTFS route/stop context (`assistant_context.go`), filters out-of-domain / unsupported POI queries, accelerates repeat questions with a 2-level `SHA-256` + `SimHash` semantic cache (`assistant_cache.go`), and enforces a startup & runtime AI kill-switch (`--ai-enabled`, `GET/POST /api/v1/assistant/status`).
+6. **Hardened BFF Gateway & Self-Hosted 3D WebGL Viewer (`127.0.0.1:8789`):**
+   - `madridbus-gateway` isolates Bindu credentials and SQL/MQTTS endpoints from browsers, embeds **MapLibre GL JS `4.7.1`** and **deck.gl `9.0.35`** locally with **SRI SHA-384** hashes and strict `script-src 'self'` CSP, and supports `--public-readonly` mode for safe exposure via Cloudflare Tunnel.
+   - Interactive 3D UI with `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, real-time corridor traffic overlay, ML delay badges, per-vehicle route/daily dwell analytics, multi-line filters, saved-stop ETAs, a dedicated AI chat tab, active visitor metrics (`/api/v1/visitors`), and a 6-step animated GIF tour (`static/tour/*.gif`).
 
 ---
 
@@ -57,16 +60,17 @@ flowchart LR
         P2["bindu-traffic-graph-plugin\n(5m traffic-poll-tick + event-driven)"]
     end
 
-    subgraph CORE["Bindu Core Fabric (v0.52.520)"]
+    subgraph CORE["Bindu Core Fabric (1.0.8)"]
         MQTT["MQTTS (8883) / WSS (8084)\n& SQLite Bounded Ledger"]
         CEL["7 Google CEL Reactors\n(Materializers, Cooldowns, Alerts)"]
         REST["2 REST Reactors\n(EMT Login + Stop Arrivals)"]
-        VAULT["Encrypted Secrets Vault\n(EMT_EMAIL, EMT_PASSWORD)"]
+        SEM["2 Semantic AI Reactors\n(Ollama / OpenAI / Claude / Gemini)"]
+        VAULT["Encrypted Secrets Vault\n(EMT_*, LLM API Keys)"]
     end
 
     subgraph GW["BFF & 3D WebGL Client"]
-        BFF["madridbus-gateway\n(127.0.0.1:8789 · --public-readonly)"]
-        UI["MapLibre GL JS 4.7.1 + deck.gl 9.0.35\n(3D Buildings, Buses, Corridors, ML ETAs)"]
+        BFF["madridbus-gateway\n(127.0.0.1:8789 · --public-readonly\nAI Cache · Kill-Switch · Visitors)"]
+        UI["MapLibre GL JS 4.7.1 + deck.gl 9.0.35\n(3D Map · AI Chat Tab · 6-Step GIF Tour)"]
     end
 
     CAT --> P1
@@ -89,6 +93,8 @@ flowchart LR
     P1 <-->|Raw/Twin/Alerts/Stats| MQTT
     P2 <-->|Traffic/Predictions| MQTT
     MQTT <--> CEL
+    MQTT <--> SEM
+    VAULT --> SEM
 
     MQTT <-->|MQTTS + Query API| BFF
     TILES --> BFF
@@ -107,6 +113,7 @@ flowchart LR
 | [`poc_message_types.json`](../poc_message_types.json) | Level 0 — Schemas | Ephemeral (`persist: false`) vs. bounded (`retentionMode: "count"`) schemas for telemetry, twins, traffic, ML predictions, and alerts. |
 | [`poc_cel_reactor_config.json`](../poc_cel_reactor_config.json) | Level 2 — CEL | Sub-microsecond twin materializers, 30-minute SQL cooldown delay detector, WhatsApp bridge, and ML/traffic alert triggers. |
 | [`poc_rest_reactor_config.json`](../poc_rest_reactor_config.json) | Level 2 — REST | MobilityLabs v3 scheduled auth (`0 */5 * * * *`) using `secret('EMT_EMAIL')`/`secret('EMT_PASSWORD')` and v2 stop-arrivals reactor. |
+| [`poc_semantic_reactor_config.json`](../poc_semantic_reactor_config.json) | Level 2 — Semantic AI | Bindu `1.0.8` `AISemanticReactorSet` (`madridbus-delay-semantic-advisor`, `madridbus-interactive-query-advisor`) supporting Ollama or OpenAI/Anthropic/Gemini via `secret:<KEY>`. |
 | [`poc_dashboards.json`](../poc_dashboards.json) | Level 2 — Console | 7 native Bindu Console dashboards (`madridbus-fleet-geolocagram`, `madridbus-live-fleet`, `madridbus-stop-arrivals`, `madridbus-batch-runs`, `madridbus-whatsapp-audit`, `madridbus-vehicle-trip-stats`, `madridbus-traffic-ml-observability`). |
 | [`bindu-madridbus-plugin/`](../bindu-madridbus-plugin) | Level 2 — Go BPR | Catastro 3D tiling, EMT GTFS catalog, GTFS-RT protobuf service alerts, 20s live twin ticker, and `BusVehicleTripStats` dwell tracker. |
 | [`bindu-traffic-graph-plugin/`](../bindu-traffic-graph-plugin) | Level 2 — Go BPR | OSM BPR traffic interpolation, Informo Madrid XML ingestion, EMT alert NLP fusion, pure-Go GBDT ML delay prediction & auto-retraining. |
@@ -182,6 +189,8 @@ Implemented entirely in pure Go (`ml_predictor.go`, `ml_trainer.go`, `alert_fusi
 | `CorridorTrafficState` | `true` | `count` | Delta-updated OSM corridor congestion & travel-time multipliers. |
 | `BusDelayPrediction` | `true` | `count` | Fused BPR + GBDT + EMT-alert delay forecasts with P90 & confidence. |
 | `BusDelayAlert` | `true` | `count` | Actionable delay alerts (`WARNING` / `CRITICAL`) triggered by CEL reactors. |
+| `BusDelayAdvisory` | `true` | `count` | Semantic AI operational summaries generated from `BusDelayAlert`. |
+| `BusQueryRequest`, `BusQueryReply` | `true` | `count` | Interactive AI Bus Assistant request/reply pairs (`$correlation_id` isolated). |
 | `TransitAlertEvent` | `true` | `count` | Decoded GTFS-RT service alerts & delay events. |
 | `BatchIngestionTrigger`, `BatchIngestionRun`, `BusLineCatalog` | `true` | `count` | Batch Catastro/GTFS ingestion lifecycle & 238-line catalog. |
 | `SendWhatsAppRequest`, `SendWhatsAppResult`, `SystemCronJob` | `true` | `count` | Optional WhatsApp alert bridge audit & scheduling. |
@@ -195,6 +204,12 @@ Implemented entirely in pure Go (`ml_predictor.go`, `ml_trainer.go`, `alert_fusi
 - **`madridbus-traffic-delay-alert`** (`BusDelayPrediction` → `BusDelayAlert`): Fires when `predicted_delay_sec >= 300` (5 min) on low bus-lane corridors (`< 50%`) or incident-affected routes; classifies `CRITICAL` at `>= 480s` (8 min).
 - **`madridbus-traffic-semantic-trigger`** (`BusDelayPrediction` → `BusDelayAlert`): Marks severe incident-linked delays (`>= 480s` + `affected_by_incident`) with `requires_semantic_ai: true`.
 - **`madridbus-emt-login`** & **`madridbus-emt-stop-arrives`**: Declarative REST reactors interfacing with MobilityLabs OpenAPI v3/v2.
+
+### 5.3. Semantic AI Reactors (`poc_semantic_reactor_config.json`, Bindu `1.0.8`)
+
+- **`madridbus-delay-semantic-advisor`** (`BusDelayAlert` → `BusDelayAdvisory`): Summarizes severe corridor/route delays with `max_concurrency: 1` and `inference_timeout: 45s` (`qwen2.5:0.5b` by default).
+- **`madridbus-interactive-query-advisor`** (`BusQueryRequest` → `BusQueryReply`): Answers natural-language Madrid urban bus queries using strict domain `system_instruction` guardrails and deterministic GTFS/live context injected by the BFF (`qwen2.5:3b` by default, `inference_timeout: 60s`).
+- **Local & Cloud LLM Support:** Bindu `1.0.8` `AISemanticReactorSet` supports `"openai"` (local Ollama `/v1/chat/completions`, OpenAI, or Google Gemini OpenAI-compatible endpoint), `"anthropic"` (native `/v1/messages` with `x-api-key` and `tool_use`), and `"typesafe"`, resolving credentials via `api_key_secret: "secret:<KEY>"` without plaintext keys in JSON.
 
 ---
 
@@ -215,12 +230,15 @@ Implemented entirely in pure Go (`ml_predictor.go`, `ml_trainer.go`, `alert_fusi
 | `/api/v1/traffic/corridors` | `GET` | Static/cached OSM bus corridor GeoJSON (`madrid_bus_corridors.geojson`). |
 | `/api/v1/traffic/state` | `GET` | Live `CorridorTrafficState`, `BusDelayPrediction`, and `BusDelayAlert` overlay state. |
 | `/api/v1/traffic/ml-metrics` | `GET` | Read-only latest `MLModelMetrics` snapshot (Bindu SQL or `delay_ml_model.json` fallback). |
+| `/api/v1/assistant/query` | `POST` | Guarded AI Bus Assistant (`assistant_context.go` + 2-level `SHA-256`/`SimHash` cache in `assistant_cache.go` + MQTTS `request-reply`; returns `503 ai_disabled` when AI kill-switch is off). |
+| `/api/v1/assistant/status` | `GET`/`POST` | Reports AI Assistant runtime status (`ai_enabled`); `POST` toggles AI On/Off at runtime (blocked with `403` in `--public-readonly`). |
+| `/api/v1/visitors` | `GET` | Tracks and returns active visitor sessions & recent user activity (`visitor_metrics.go`). |
 | `/api/v1/alerts/test-whatsapp` | `POST` | Manual WhatsApp bridge test trigger (disabled in `--public-readonly`). |
 
 ### Frontend Security & UX Highlights
 
 - **Self-Hosted Assets:** MapLibre GL JS `4.7.1` (BSD-3-Clause) and deck.gl `9.0.35` (MIT) served from `/static/` with **SRI SHA-384** verification and strict `script-src 'self'` CSP (zero external JS CDNs).
-- **3D & Operational UX:** Extruded 3D Catastro buildings over OpenStreetMap / OpenFreeMap vector tiles, 3D bus meshes with `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, color-coded corridor congestion overlay, ML delay & confidence badges, and per-vehicle stop-halo analytics.
+- **3D & Operational UX:** Extruded 3D Catastro buildings over OpenStreetMap / OpenFreeMap vector tiles, 3D bus meshes with `FOLLOW_CRUISE` ↔ `STOP_OVERVIEW` ↔ `FREE_ORBIT` camera modes, color-coded corridor congestion overlay, ML delay & confidence badges, per-vehicle stop-halo analytics, a dedicated AI Chat tab with request lock & kill-switch banner, and a 6-step animated GIF interactive tour (`static/tour/step1_map.gif` .. `step6_assistant.gif`).
 
 ---
 
