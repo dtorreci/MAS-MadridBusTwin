@@ -8,7 +8,7 @@
     "solution_id": "madrid-bus-twin-mas",
     "name": "MAS-MadridBusTwin — Madrid 3D Bus & Catastro Digital Twin",
     "version": "1.3.0",
-    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v1.0.6: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin & BusVehicleTripStats daily/route dwell KPIs, 19-feature GBDT delay predictor with observed dwell-time fusion & MLModelMetrics hold-out observability, directional sensor snapping, in-memory 30-minute delay alert cooldown, [Phone-here]-locked WhatsApp bridge, and 7 native Bindu Console dashboards.",
+    "description": "Full-city Madrid 3D Digital Twin MAS on Bindu Sovereign AI Fabric v1.0.8: streaming Spanish Catastro INSPIRE 3D (28900-MADRID) spatial tiling, complete EMT Madrid GTFS static network + live GTFS-RT servicealerts/proto & MobilityLabs OpenAPI v2/v3 arrivals, bounded BusVehicleTwin & BusVehicleTripStats daily/route dwell KPIs, 19-feature GBDT delay predictor with observed dwell-time fusion & MLModelMetrics hold-out observability, directional sensor snapping, in-memory 30-minute delay alert cooldown, [Phone-here]-locked WhatsApp bridge, semantic AI delay advisor, and 7 native Bindu Console dashboards.",
     "status": "active",
     "artifacts": {
       "mesh_nodes": [
@@ -34,6 +34,9 @@
         "CorridorTrafficState@1.0.0",
         "BusDelayPrediction@1.0.0",
         "BusDelayAlert@1.0.0",
+        "BusDelayAdvisory@1.0.0",
+        "BusQueryRequest@1.0.0",
+        "BusQueryReply@1.0.0",
         "MLModelMetrics@1.0.0"
       ],
       "cel_reactors": [
@@ -48,7 +51,10 @@
         "madridbus-emt-login",
         "madridbus-emt-stop-arrives"
       ],
-      "semantic_ai_reactors": [],
+      "semantic_ai_reactors": [
+        "madridbus-delay-semantic-advisor",
+        "madridbus-interactive-query-advisor"
+      ],
       "plugins": [
         "bindu-madridbus-plugin@1.0.0",
         "bindu-traffic-graph-plugin@1.0.0"

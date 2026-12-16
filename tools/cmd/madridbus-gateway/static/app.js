@@ -16,6 +16,21 @@ const I18N = {
     stop_search_ph: 'Buscar cualquier parada EMT (ej. 72, Cibeles, Sol)...',
     alerts_hdr: 'Alertas & WhatsApp',
     alerts_hdr_public: 'Alertas de Servicio EMT',
+    ai_query_hdr: 'Asistente IA Operativo (Bindu)',
+    ai_query_btn: 'Enviar',
+    ai_clear_btn: 'Limpiar',
+    ai_toggle_on: 'IA: Activa',
+    ai_toggle_off: 'IA: Desactivada',
+    ai_disabled_banner: 'Asistente IA desactivado temporalmente por el operador.',
+    ai_query_ph: 'Pregunta sobre líneas, paradas o retrasos...',
+    ai_query_sending: 'Consultando a IA...',
+    ai_query_empty: 'Escribe una pregunta sobre líneas o incidencias.',
+    ai_welcome_msg: 'Hola. Soy el asistente del gemelo digital de autobuses de Madrid. Pregúntame por líneas, paradas, retrasos o incidencias en tiempo real.',
+    ai_you_label: 'Tú',
+    ai_bot_label: 'Asistente Bindu',
+    ai_sugg_1: '¿Cómo va la línea 27?',
+    ai_sugg_2: '¿Hay retrasos activos ahora?',
+    ai_sugg_3: 'Estado del tráfico en Castellana',
     test_wa_btn: 'Enviar Alerta Test',
     fly_stop: 'Volar',
     remove_stop: 'Quitar',
@@ -51,6 +66,8 @@ const I18N = {
     tab_lines: 'Líneas',
     tab_stops: 'Paradas',
     tab_alerts: 'Alertas',
+    tab_assistant: 'Asistente IA',
+    tab_assistant_short: 'IA',
     sheet_hide: 'Mapa',
     sheet_show: 'Panel',
     alert_view_map: 'Ver en el mapa',
@@ -108,7 +125,12 @@ const I18N = {
     traffic_inc_lbl: 'Incidencias',
     traffic_top_hdr: 'Corredores más congestionados',
     traffic_no_data: 'Esperando datos BPR...',
-    bus_stepper_hdr: 'Secuencia de paradas'
+    bus_stepper_hdr: 'Secuencia de paradas',
+    tour_btn: '? Guía',
+    tour_prev: 'Anterior',
+    tour_next: 'Siguiente',
+    tour_done: 'Finalizar',
+    tour_dont_show: 'No volver a mostrar'
   },
   en: {
     follow_btn: 'Follow Bus',
@@ -127,6 +149,21 @@ const I18N = {
     stop_search_ph: 'Search any EMT stop (e.g. 72, Cibeles, Sol)...',
     alerts_hdr: 'Alerts & WhatsApp',
     alerts_hdr_public: 'EMT Service Alerts',
+    ai_query_hdr: 'Operational AI Assistant (Bindu)',
+    ai_query_btn: 'Send',
+    ai_clear_btn: 'Clear',
+    ai_toggle_on: 'AI: Enabled',
+    ai_toggle_off: 'AI: Disabled',
+    ai_disabled_banner: 'AI assistant is temporarily disabled by the operator.',
+    ai_query_ph: 'Ask about lines, stops, or delays...',
+    ai_query_sending: 'Querying AI...',
+    ai_query_empty: 'Enter a question about lines or incidents.',
+    ai_welcome_msg: 'Hello. I am the Madrid bus digital twin assistant. Ask me about bus lines, stops, delays, or live incidents.',
+    ai_you_label: 'You',
+    ai_bot_label: 'Bindu Assistant',
+    ai_sugg_1: 'How is line 27 doing?',
+    ai_sugg_2: 'Are there active delays right now?',
+    ai_sugg_3: 'Traffic status on Castellana',
     test_wa_btn: 'Send Test Alert',
     fly_stop: 'Fly to Stop',
     remove_stop: 'Remove',
@@ -162,6 +199,8 @@ const I18N = {
     tab_lines: 'Lines',
     tab_stops: 'Stops',
     tab_alerts: 'Alerts',
+    tab_assistant: 'AI Chat',
+    tab_assistant_short: 'AI',
     sheet_hide: 'Map',
     sheet_show: 'Panel',
     alert_view_map: 'View on map',
@@ -219,7 +258,12 @@ const I18N = {
     traffic_inc_lbl: 'Incidents',
     traffic_top_hdr: 'Most congested corridors',
     traffic_no_data: 'Waiting for BPR data...',
-    bus_stepper_hdr: 'Stop sequence'
+    bus_stepper_hdr: 'Stop sequence',
+    tour_btn: '? Tour',
+    tour_prev: 'Previous',
+    tour_next: 'Next',
+    tour_done: 'Finish',
+    tour_dont_show: "Don't show again"
   }
 };
 
@@ -270,6 +314,7 @@ const state = {
   telemetryMode: 'GTFS_SCHEDULE_TWIN + LIVE_SERVICE_ALERTS',
   ledgerBacked: false,
   binduSQLOK: false,
+  aiEnabled: true,
   lastLedgerSync: '',
   fallbackStyleApplied: false,
   lastTwinFetchMs: 0
@@ -295,6 +340,9 @@ function setLang(lang) {
   if (ls) ls.placeholder = t('line_search_ph');
   const ss = document.getElementById('stopSearchInp');
   if (ss) ss.placeholder = t('stop_search_ph');
+  const aq = document.getElementById('aiQueryInput');
+  if (aq) aq.placeholder = t('ai_query_ph');
+  initAssistantChat(false);
   renderBadges();
   renderFollowedBusCard();
   renderSavedStops();
@@ -1873,6 +1921,7 @@ function renderAlerts() {
   const box = document.getElementById('alertsList');
   if (!box) return;
   const allItems = [];
+  (state.trafficAdvisories || []).slice(0, 5).forEach(ad => allItems.push({ kind: 'ml_advisory', raw: ad }));
   (state.trafficAlerts || []).slice(0, 6).forEach(al => allItems.push({ kind: 'ml_alert', raw: al }));
   (state.trafficPredictions || []).filter(p => Number(p.predicted_delay_sec) >= 180).slice(0, 4).forEach(p => allItems.push({ kind: 'ml_pred', raw: p }));
   (state.alerts || []).slice(0, 8).forEach(al => allItems.push({ kind: 'emt', raw: al }));
@@ -1885,7 +1934,7 @@ function renderAlerts() {
   }
 
   const items = allItems.filter(it => {
-    if (state.alertFilter === 'ml') return it.kind === 'ml_alert' || it.kind === 'ml_pred';
+    if (state.alertFilter === 'ml') return it.kind === 'ml_advisory' || it.kind === 'ml_alert' || it.kind === 'ml_pred';
     if (state.alertFilter === 'emt') return it.kind === 'emt';
     return true;
   });
@@ -1902,6 +1951,19 @@ function renderAlerts() {
     const locBtn = loc
       ? '<button type="button" class="alert-locate-btn" data-action="locate-alert" data-alert-idx="' + idx + '" title="' + escAttr(t('alert_locate_title')) + '" aria-label="' + escAttr(t('alert_locate_title')) + '">📍</button>'
       : '';
+
+    if (item.kind === 'ml_advisory') {
+      const ad = item.raw;
+      const conf = Number(ad.confidence_score) > 0 ? ' · IA ' + Math.round(Number(ad.confidence_score) * 100) + '%' : '';
+      return '<div class="alert-item ' + alertSeverityClass(ad.severity) + '" role="button" tabindex="0" data-alert-idx="' + idx + '">' +
+        '<div class="alert-item-hdr">' +
+          '<div class="alert-item-title"><b>[IA ' + esc(ad.severity || 'ADVISORY') + '] L' + esc(ad.line_label || ad.line_id || '') + '</b> · +' + Math.round((Number(ad.predicted_delay_sec) || 0) / 60) + ' min' + conf + '</div>' +
+          timeHtml + locBtn +
+        '</div>' +
+        '<div style="color:var(--fg)">' + esc(ad.passenger_advisory_es || ad.root_cause_hypothesis || '') + '</div>' +
+        (ad.dispatcher_action ? '<div style="color:var(--dim)">Acción: ' + esc(ad.dispatcher_action) + '</div>' : '') +
+      '</div>';
+    }
 
     if (item.kind === 'ml_alert') {
       const al = item.raw;
@@ -1976,6 +2038,7 @@ async function fetchTrafficState() {
     state.trafficEdgeState = edgeMap;
     state.trafficPredictions = Array.isArray(data.predictions) ? data.predictions : [];
     state.trafficAlerts = Array.isArray(data.alerts) ? data.alerts : [];
+    state.trafficAdvisories = Array.isArray(data.advisories) ? data.advisories : [];
     const btn = document.getElementById('btn-traffic-layer');
     if (btn) {
       const n = Object.keys(edgeMap).length;
@@ -2112,7 +2175,153 @@ async function sendTestWhatsApp() {
   } catch (e) {
     if (msgEl) msgEl.innerHTML = '<div class="msg err">' + t('wa_err') + esc(String(e)) + '</div>';
   } finally {
-    if (btn) btn.disabled = false;
+    setAssistantBusy(false);
+  }
+}
+
+function appendChatMessage(role, text, actionText, isPending) {
+  const log = document.getElementById('aiChatLog');
+  if (!log) return null;
+  const msg = document.createElement('div');
+  msg.className = 'ai-msg ' + role + (isPending ? ' pending' : '');
+  const meta = document.createElement('div');
+  meta.className = 'ai-msg-meta';
+  meta.textContent = role === 'user' ? t('ai_you_label') : t('ai_bot_label');
+  const body = document.createElement('div');
+  body.textContent = text;
+  msg.appendChild(meta);
+  msg.appendChild(body);
+  const cleanAction = String(actionText || '').trim();
+  if (cleanAction && !/^(null|none|n\/a|undefined)$/i.test(cleanAction)) {
+    const act = document.createElement('div');
+    act.className = 'ai-msg-action';
+    act.textContent = '→ ' + cleanAction;
+    msg.appendChild(act);
+  }
+  log.appendChild(msg);
+  log.scrollTop = log.scrollHeight;
+  return msg;
+}
+
+function initAssistantChat(forceReset) {
+  const log = document.getElementById('aiChatLog');
+  if (!log) return;
+  if (forceReset) log.innerHTML = '';
+  if (log.children.length === 0) {
+    appendChatMessage('assistant', t('ai_welcome_msg'), '', false);
+  }
+}
+
+function applyAIEnabledUI(enabled) {
+  state.aiEnabled = !!enabled;
+  const banner = document.getElementById('aiDisabledBanner');
+  if (banner) banner.style.display = state.aiEnabled ? 'none' : 'block';
+  const toggleBtn = document.getElementById('aiToggleBtn');
+  if (toggleBtn) {
+    if (isPublicReadonly()) {
+      toggleBtn.style.display = 'none';
+    } else {
+      toggleBtn.style.display = 'inline-flex';
+      toggleBtn.textContent = state.aiEnabled ? t('ai_toggle_on') : t('ai_toggle_off');
+      toggleBtn.classList.toggle('ai-toggle-on', state.aiEnabled);
+      toggleBtn.classList.toggle('ai-toggle-off', !state.aiEnabled);
+    }
+  }
+  setAssistantBusy(state.aiQueryInFlight);
+}
+
+async function fetchAIStatus() {
+  try {
+    const res = await fetch('/api/v1/assistant/status');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (typeof data.ai_enabled === 'boolean') {
+      applyAIEnabledUI(data.ai_enabled);
+    }
+  } catch (_) {}
+}
+
+async function toggleAIEnabled() {
+  if (isPublicReadonly() || state.aiQueryInFlight) return;
+  const next = !state.aiEnabled;
+  try {
+    const res = await fetch('/api/v1/assistant/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: next })
+    });
+    const data = await res.json();
+    if (res.ok && typeof data.ai_enabled === 'boolean') {
+      applyAIEnabledUI(data.ai_enabled);
+    }
+  } catch (_) {}
+}
+
+function setAssistantBusy(busy) {
+  state.aiQueryInFlight = !!busy;
+  const disabled = !!busy || !state.aiEnabled;
+  const input = document.getElementById('aiQueryInput');
+  const btn = document.getElementById('aiQueryBtn');
+  const clearBtn = document.getElementById('aiClearBtn');
+  if (btn) btn.disabled = disabled;
+  if (input) input.disabled = disabled;
+  if (clearBtn) clearBtn.disabled = !!busy;
+  document.querySelectorAll('.ai-sugg-chip').forEach(chip => {
+    chip.disabled = disabled;
+  });
+  if (!busy && state.aiEnabled && input) input.focus();
+}
+
+async function sendAssistantQuery(overrideQuestion) {
+  if (state.aiQueryInFlight || !state.aiEnabled) return;
+  const input = document.getElementById('aiQueryInput');
+  const raw = typeof overrideQuestion === 'string' ? overrideQuestion : (input ? input.value : '');
+  const question = String(raw || '').trim();
+  if (!question) {
+    appendChatMessage('error', t('ai_query_empty'), '', false);
+    return;
+  }
+  setAssistantBusy(true);
+  if (input && typeof overrideQuestion !== 'string') input.value = '';
+  appendChatMessage('user', question, '', false);
+  const pendingEl = appendChatMessage('assistant', t('ai_query_sending'), '', true);
+  try {
+    const res = await fetch('/api/v1/assistant/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        line_id: state.selectedLineId || '',
+        stop_id: state.selectedStopId || '',
+        question
+      })
+    });
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch (_) {
+      data = null;
+    }
+    if (pendingEl) pendingEl.remove();
+    if (res.ok && data && data.ok && data.reply) {
+      appendChatMessage('assistant', data.reply.answer_es || '', data.reply.recommended_action || '', false);
+    } else if (data && data.ai_disabled) {
+      applyAIEnabledUI(false);
+      appendChatMessage('error', data.error || t('ai_disabled_banner'), '', false);
+    } else if (data && data.error) {
+      appendChatMessage('error', data.error, '', false);
+    } else if (res.status === 504 || res.status === 502 || res.status === 408) {
+      appendChatMessage('error', state.lang === 'en'
+        ? ('The assistant timed out (HTTP ' + res.status + '). Please try again in a few seconds.')
+        : ('El asistente tardó demasiado en responder (HTTP ' + res.status + '). Inténtalo de nuevo en unos segundos.'), '', false);
+    } else {
+      appendChatMessage('error', 'HTTP ' + res.status, '', false);
+    }
+  } catch (e) {
+    if (pendingEl) pendingEl.remove();
+    appendChatMessage('error', String(e), '', false);
+  } finally {
+    setAssistantBusy(false);
   }
 }
 
@@ -2503,7 +2712,35 @@ function bindUIEvents() {
       if (isMobileViewport()) setMobileSheetCollapsed(true);
     }
   });
+  byId('aiQueryBtn')?.addEventListener('click', () => sendAssistantQuery());
+  byId('aiToggleBtn')?.addEventListener('click', () => toggleAIEnabled());
+  byId('aiClearBtn')?.addEventListener('click', () => {
+    if (!state.aiQueryInFlight) initAssistantChat(true);
+  });
+  document.querySelectorAll('.ai-sugg-chip').forEach(chip => {
+    chip.addEventListener('click', () => sendAssistantQuery(chip.textContent || ''));
+  });
+  byId('aiQueryInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendAssistantQuery();
+    }
+  });
+  byId('btn-tour')?.addEventListener('click', () => openTour(0));
+  byId('tourCloseBtn')?.addEventListener('click', () => closeTour(false));
+  byId('tourPrevBtn')?.addEventListener('click', prevTourStep);
+  byId('tourNextBtn')?.addEventListener('click', nextTourStep);
+  byId('tourModal')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'tourModal') closeTour(false);
+  });
   document.addEventListener('keydown', (e) => {
+    const tourOpen = byId('tourModal') && byId('tourModal').style.display !== 'none';
+    if (tourOpen) {
+      if (e.key === 'Escape') closeTour(false);
+      else if (e.key === 'ArrowRight') nextTourStep();
+      else if (e.key === 'ArrowLeft') prevTourStep();
+      return;
+    }
     if (e.key === 'Escape' && state.activeAlertModalItem) {
       closeAlertModal();
     }
@@ -2537,10 +2774,192 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchTrafficCorridors();
   fetchTrafficState();
   fetchMLMetrics();
+  fetchAIStatus();
   fetchSavedStops().then(() => fetchTwinState());
   fetchBuildingsForViewport();
   setInterval(fetchTwinState, 3000);
   setInterval(fetchTrafficState, 15000);
   setInterval(fetchMLMetrics, 30000);
   setInterval(stepClientInterpolation, MOTION_FRAME_MS);
+  if (localStorage.getItem('madridbus_tour_dismissed') !== '1') {
+    setTimeout(() => openTour(0), 900);
+  }
 });
+
+const TOUR_STEPS = [
+  {
+    target: '.controls',
+    tab: null,
+    gif: '/static/tour/step1_map.gif',
+    es: {
+      title: '1. Mapa 3D y Controles de Cámara',
+      body: 'Explora Madrid en 3D con los edificios del Catastro y los autobuses en movimiento. Usa "Seguir Bus", "Vista Madrid", "Zona Norte" o "Capas" para alternar el 3D, tráfico y paradas.',
+      tip: 'Consejo: haz clic directamente sobre cualquier autobús 3D del mapa para seleccionarlo.'
+    },
+    en: {
+      title: '1. 3D Map & Camera Controls',
+      body: 'Explore 3D Madrid with Catastro buildings and moving buses. Use "Follow Bus", "Madrid Overview", "North Zone", or "Layers" to toggle 3D, traffic, and stops.',
+      tip: 'Tip: click any 3D bus on the map to select and inspect it.'
+    }
+  },
+  {
+    target: '#statusPillBtn',
+    tab: null,
+    gif: '/static/tour/step2_status.gif',
+    es: {
+      title: '2. Estado en Vivo del Gemelo',
+      body: 'Esta píldora muestra cuántos buses hay activos y en 3D. Al pulsarla verás si la telemetría está conectada en tiempo real al ledger Bindu o en modo respaldo GTFS.',
+      tip: 'Consejo: el punto verde parpadeante indica refresco continuo cada pocos segundos.'
+    },
+    en: {
+      title: '2. Live Twin Status',
+      body: 'This pill shows active and 3D bus counts. Click it to check whether telemetry is live on the Bindu ledger or running on GTFS schedule fallback.',
+      tip: 'Tip: the pulsing dot indicates continuous live polling.'
+    }
+  },
+  {
+    target: '.sidebar',
+    tab: 'bus',
+    gif: '/static/tour/step3_bus.gif',
+    es: {
+      title: '3. Pestaña Bus: Telemetría 3D',
+      body: 'Aquí ves el detalle del autobús seleccionado: línea, destino, secuencia de paradas y botón para seguir su recorrido en cámara 3D.',
+      tip: 'Consejo: cambia de pestaña arriba o en la barra inferior en móvil.'
+    },
+    en: {
+      title: '3. Bus Tab: 3D Telemetry',
+      body: 'View the selected bus details: line, destination, stop sequence, and a button to follow it with the 3D camera.',
+      tip: 'Tip: switch tabs at the top or via the bottom bar on mobile.'
+    }
+  },
+  {
+    target: '.sidebar',
+    tab: 'lines',
+    gif: '/static/tour/step4_lines.gif',
+    es: {
+      title: '4. Líneas y Paradas Guardadas',
+      body: 'En "Líneas" filtra por número o municipio (EMT, Interurbanos, Búhos) para trazar su ruta. En "Paradas" busca cualquier parada por código o nombre y guárdala en favoritos.',
+      tip: 'Consejo: al pulsar una parada guardada verás las próximas llegadas estimadas.'
+    },
+    en: {
+      title: '4. Lines & Saved Stops',
+      body: 'In "Lines" filter by number or town (EMT, Interurban, Night Owls) to trace routes. In "Stops" search any stop by code or name and save favorites.',
+      tip: 'Tip: click any saved stop to inspect upcoming arrivals.'
+    }
+  },
+  {
+    target: '.sidebar',
+    tab: 'traffic',
+    gif: '/static/tour/step5_traffic.gif',
+    es: {
+      title: '5. Tráfico BPR y Alertas ML',
+      body: 'En "Tráfico" consulta los corredores más congestionados y métricas del modelo predictivo. En "Alertas" revisa retrasos predichos e incidencias de servicio en tiempo real.',
+      tip: 'Consejo: pulsa cualquier alerta para volar en el mapa hasta la zona afectada.'
+    },
+    en: {
+      title: '5. BPR Traffic & ML Alerts',
+      body: 'In "Traffic" monitor the most congested corridors and ML metrics. In "Alerts" review predicted delays and live service incidents.',
+      tip: 'Tip: click any alert to fly the 3D map to the affected area.'
+    }
+  },
+  {
+    target: '.sidebar',
+    tab: 'assistant',
+    gif: '/static/tour/step6_assistant.gif',
+    es: {
+      title: '6. Asistente IA Operativo',
+      body: 'Pregunta en lenguaje natural por líneas, paradas, tiempos de trayecto entre paradas o retrasos activos. Responde usando el catálogo GTFS y las alertas en tiempo real.',
+      tip: 'Ejemplo: "¿Cuánto tiempo tardo desde Plaza Castilla a Atocha en el 27?"'
+    },
+    en: {
+      title: '6. Operational AI Assistant',
+      body: 'Ask in natural language about bus lines, stops, travel times between stops, or active delays using live GTFS and service alerts.',
+      tip: 'Example: "Are there active delays right now?"'
+    }
+  }
+];
+
+let tourStepIdx = 0;
+
+function clearTourHighlight() {
+  document.querySelectorAll('.tour-highlight').forEach(el => el.classList.remove('tour-highlight'));
+}
+
+function renderTourStep() {
+  const modal = document.getElementById('tourModal');
+  if (!modal) return;
+  const step = TOUR_STEPS[tourStepIdx] || TOUR_STEPS[0];
+  const lang = state.lang === 'en' ? 'en' : 'es';
+  const copy = step[lang] || step.es;
+
+  if (step.tab && typeof setMobileTab === 'function') {
+    setMobileTab(step.tab, true);
+  }
+  clearTourHighlight();
+  if (step.target) {
+    const el = document.querySelector(step.target);
+    if (el) el.classList.add('tour-highlight');
+  }
+
+  const badge = document.getElementById('tourStepBadge');
+  if (badge) badge.textContent = `${tourStepIdx + 1} / ${TOUR_STEPS.length}`;
+  const titleEl = document.getElementById('tourTitle');
+  if (titleEl) titleEl.textContent = copy.title;
+  const mediaEl = document.getElementById('tourMedia');
+  const gifEl = document.getElementById('tourGif');
+  if (mediaEl && gifEl) {
+    if (step.gif) {
+      gifEl.src = step.gif;
+      gifEl.alt = copy.title;
+      mediaEl.style.display = 'block';
+    } else {
+      mediaEl.style.display = 'none';
+    }
+  }
+  const bodyEl = document.getElementById('tourBody');
+  if (bodyEl) bodyEl.textContent = copy.body;
+  const tipEl = document.getElementById('tourTip');
+  if (tipEl) tipEl.textContent = copy.tip;
+
+  const prevBtn = document.getElementById('tourPrevBtn');
+  if (prevBtn) prevBtn.disabled = tourStepIdx === 0;
+  const nextBtn = document.getElementById('tourNextBtn');
+  if (nextBtn) {
+    nextBtn.textContent = tourStepIdx >= TOUR_STEPS.length - 1 ? t('tour_done') : t('tour_next');
+  }
+}
+
+function openTour(startIdx) {
+  const modal = document.getElementById('tourModal');
+  if (!modal) return;
+  tourStepIdx = typeof startIdx === 'number' ? Math.max(0, Math.min(startIdx, TOUR_STEPS.length - 1)) : 0;
+  const chk = document.getElementById('tourDontShowChk');
+  if (chk) chk.checked = localStorage.getItem('madridbus_tour_dismissed') === '1';
+  modal.style.display = 'flex';
+  renderTourStep();
+}
+
+function closeTour(completed) {
+  const modal = document.getElementById('tourModal');
+  if (modal) modal.style.display = 'none';
+  clearTourHighlight();
+  const chk = document.getElementById('tourDontShowChk');
+  if (completed || (chk && chk.checked)) {
+    localStorage.setItem('madridbus_tour_dismissed', '1');
+  }
+}
+
+function nextTourStep() {
+  if (tourStepIdx >= TOUR_STEPS.length - 1) {
+    closeTour(true);
+    return;
+  }
+  tourStepIdx++;
+  renderTourStep();
+}
+
+function prevTourStep() {
+  if (tourStepIdx <= 0) return;
+  tourStepIdx--;
+  renderTourStep();
+}

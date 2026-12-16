@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # MAS-MadridBusTwin — 3D Madrid & EMT Bus Digital Twin Deployment Pipeline
-# Bindu Sovereign AI Fabric v1.0.6 | Isolated Dry-Run Gate + Non-Destructive Merge
+# Bindu Sovereign AI Fabric v1.0.8 | Isolated Dry-Run Gate + Non-Destructive Merge
 # ==============================================================================
 set -euo pipefail
 
@@ -40,7 +40,7 @@ if [[ -n "${AUTH}" ]]; then AUTH_FLAGS+=("--auth" "${AUTH}"); fi
 if [[ -n "${ROOT_URL}" ]]; then AUTH_FLAGS+=("--root-url" "${ROOT_URL}"); fi
 
 echo "================================================================="
-echo "MAS-MadridBusTwin — BINDU v1.0.6 VALIDATION & DEPLOYMENT"
+echo "MAS-MadridBusTwin — BINDU v1.0.8 VALIDATION & DEPLOYMENT"
 echo "================================================================="
 
 SANDBOX_DIR="$(mktemp -d /tmp/madridbus-validate-XXXXXX)"
@@ -50,7 +50,7 @@ mkdir -p "${SANDBOX_DIR}/runtime/config" "${SANDBOX_DIR}/runtime/plugins" "${SAN
 if [[ -d "${BINDU_ROOT_DIR}/releases" ]]; then
   ln -s "${BINDU_ROOT_DIR}/releases" "${SANDBOX_DIR}/releases"
 fi
-echo '{"active_version":"1.0.6"}' > "${SANDBOX_DIR}/runtime/active.json"
+echo '{"active_version":"1.0.8"}' > "${SANDBOX_DIR}/runtime/active.json"
 echo '{"role":"root"}' > "${SANDBOX_DIR}/runtime/config/binduConfig.json"
 cat > "${SANDBOX_DIR}/runtime/config/mesh.json" <<'EOF'
 {
@@ -182,6 +182,12 @@ echo "  • 0d. Validating Level 2 REST Reactors (poc_rest_reactor_config.json).
   --base-dir "${SANDBOX_DIR}" \
   --file "${SCRIPT_DIR}/poc_rest_reactor_config.json"
 
+echo "  • 0d-2. Validating Level 2 Semantic AI Reactors (poc_semantic_reactor_config.json)..."
+"${STUDIO_BIN}" semantic-ai-reactor validate \
+  --base-dir "${SANDBOX_DIR}" \
+  --file "${SCRIPT_DIR}/poc_semantic_reactor_config.json" \
+  --config "${SANDBOX_TYPES}"
+
 echo "  • 0e. Validating Level 2 Dashboards (poc_dashboards.json — 7 views)..."
 "${STUDIO_BIN}" dashboard validate \
   --base-dir "${SANDBOX_DIR}" \
@@ -267,8 +273,11 @@ echo "[Step 1] Merging Level 0 Message Types..."
 "${STUDIO_BIN}" message-types merge --in-path "${SCRIPT_DIR}/poc_message_types.json" --all --yes "${AUTH_FLAGS[@]}"
 wait_bindu_ready
 
-echo "[Step 2] Merging CEL Reactors, Dashboards, BPR Plugin & Conditional EMT REST Reactors..."
+echo "[Step 2] Merging CEL Reactors, Semantic AI Reactors, Dashboards, BPR Plugin & Conditional EMT REST Reactors..."
 "${STUDIO_BIN}" cel-reactor merge --file "${SCRIPT_DIR}/poc_cel_reactor_config.json" --yes "${AUTH_FLAGS[@]}"
+wait_bindu_ready
+
+"${STUDIO_BIN}" semantic-ai-reactor merge --file "${SCRIPT_DIR}/poc_semantic_reactor_config.json" --yes "${AUTH_FLAGS[@]}"
 wait_bindu_ready
 
 SECRETS_JSON="$("${STUDIO_BIN}" secrets list --json 2>/dev/null || echo '[]')"

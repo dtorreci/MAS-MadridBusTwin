@@ -3,6 +3,8 @@
 **/dist/
 *.tar.gz
 certify-report.json
+bindu-madridbus-plugin/bindu-madridbus-plugin
+bindu-traffic-graph-plugin/bindu-traffic-graph-plugin
 
 # Heavy batch geospatial/GTFS artifacts (regenerated via Catastro INSPIRE + EMT GTFS ingestion)
 data/

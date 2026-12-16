@@ -24,11 +24,14 @@ type mockBinduBackend struct {
 	alertRows     []map[string]any
 	batchRows     []map[string]any
 	waRows         []map[string]any
-	tripStatsRows  []map[string]any
-	corridorRows   []map[string]any
-	delayPredRows  []map[string]any
-	delayAlertRows []map[string]any
-	publishedEnv   []map[string]any
+	tripStatsRows     []map[string]any
+	corridorRows      []map[string]any
+	delayPredRows     []map[string]any
+	delayAlertRows    []map[string]any
+	delayAdvisoryRows []map[string]any
+	replyEnv          map[string]any
+	replyErr          error
+	publishedEnv      []map[string]any
 }
 
 func (m *mockBinduBackend) PublishBatch(envelopes []map[string]any) (int, error) {
@@ -61,9 +64,21 @@ func (m *mockBinduBackend) QuerySQL(sql string) ([]map[string]any, error) {
 		return m.delayPredRows, nil
 	case strings.Contains(sql, "'BusDelayAlert'"):
 		return m.delayAlertRows, nil
+	case strings.Contains(sql, "'BusDelayAdvisory'"):
+		return m.delayAdvisoryRows, nil
 	default:
 		return nil, nil
 	}
+}
+
+func (m *mockBinduBackend) RequestReply(_ string, envelope map[string]any, _ string, _ time.Duration) (map[string]any, error) {
+	m.mu.Lock()
+	m.publishedEnv = append(m.publishedEnv, envelope)
+	m.mu.Unlock()
+	if m.replyErr != nil {
+		return nil, m.replyErr
+	}
+	return m.replyEnv, nil
 }
 
 func newTestGateway(t *testing.T, backend BinduBackend) *GatewayServer {
@@ -497,6 +512,32 @@ func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
 				"summary":              "Retraso BPR estimado >= 5 min",
 			},
 		},
+		delayAdvisoryRows: []map[string]any{
+			{
+				"updated_at":            "2026-12-12T12:35:05Z",
+				"alert_id":              "alert-027-1",
+				"line_id":               "027",
+				"line_label":            "27",
+				"bus_id":                "EMT-4512",
+				"target_stop_id":        "STOP-2841",
+				"predicted_delay_sec":   320,
+				"severity":              "CRITICAL",
+				"root_cause_hypothesis": "Corte parcial en Paseo de la Castellana.",
+				"passenger_advisory_es": "Linea 27 con +5 min por corte en Castellana.",
+				"dispatcher_action":     "Regular frecuencia en cabecera Embajadores.",
+				"confidence_score":      0.88,
+				"created_at":            "2026-12-12T12:35:05Z",
+			},
+		},
+		replyEnv: map[string]any{
+			"$type": "BusQueryReply",
+			"fields": map[string]any{
+				"case_id":            "q-test",
+				"line_id":            "27",
+				"answer_es":          "Linea 27 presenta +5 min en Castellana.",
+				"recommended_action": "Considera alternativa Metro L1.",
+			},
+		},
 	}
 	gw := newTestGateway(t, backend)
 	trafficDir := filepath.Join(gw.Artifacts.Dir(), "traffic")
@@ -533,6 +574,7 @@ func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
 		Edges       []CorridorEdgeState       `json:"edges"`
 		Predictions []BusDelayPredictionState `json:"predictions"`
 		Alerts      []BusDelayAlertState      `json:"alerts"`
+		Advisories  []BusDelayAdvisoryState   `json:"advisories"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
@@ -548,6 +590,20 @@ func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
 	}
 	if len(st.Alerts) != 1 || st.Alerts[0].AlertLevel != "OPERATIONAL_DELAY" {
 		t.Fatalf("unexpected delay alerts: %+v", st.Alerts)
+	}
+	if len(st.Advisories) != 1 || st.Advisories[0].AlertID != "alert-027-1" {
+		t.Fatalf("unexpected delay advisories: %+v", st.Advisories)
+	}
+
+	// 2b. Interactive semantic query (BFF request-reply)
+	qReq := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/query", bytes.NewBufferString(`{"line_id":"27","question":"Como va la linea 27?"}`))
+	qRec := httptest.NewRecorder()
+	h.ServeHTTP(qRec, qReq)
+	if qRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/assistant/query = %d (%s)", qRec.Code, qRec.Body.String())
+	}
+	if !strings.Contains(qRec.Body.String(), "Castellana") {
+		t.Fatalf("expected semantic answer in response, got %s", qRec.Body.String())
 	}
 
 	// 3. ML model metrics (read-only artifact fallback & public-readonly enabled)
@@ -575,5 +631,71 @@ func TestTrafficCorridorsAndStateEndpoints(t *testing.T) {
 	h.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, "/api/v1/traffic/ml-metrics", nil))
 	if recPost.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /api/v1/traffic/ml-metrics = %d, want 405", recPost.Code)
+	}
+	gw.lastQueryAt = time.Time{}
+	recQRO := httptest.NewRecorder()
+	h.ServeHTTP(recQRO, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/query", bytes.NewBufferString(`{"question":"Hola"}`)))
+	if recQRO.Code != http.StatusOK {
+		t.Fatalf("POST /api/v1/assistant/query in public-readonly = %d, want 200 (%s)", recQRO.Code, recQRO.Body.String())
+	}
+	roHTML := renderViewerHTML(true)
+	if !strings.Contains(roHTML, `id="aiAssistantBox"`) {
+		t.Fatalf("expected aiAssistantBox to remain visible in public-readonly HTML")
+	}
+	if strings.Contains(roHTML, `id="testWaBtn"`) {
+		t.Fatalf("expected testWaBtn to remain hidden in public-readonly HTML")
+	}
+}
+
+func TestAssistantToggleAndKillSwitch(t *testing.T) {
+	dir := t.TempDir()
+	stopsPath := filepath.Join(dir, "saved_stops.json")
+	stops, err := twinstate.NewSavedStopsStore(stopsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := &GatewayServer{
+		Artifacts:        twinstate.NewArtifactStore(dir),
+		SavedStops:       stops,
+		Backend:          &mockBinduBackend{},
+		Cooldown:         30 * time.Second,
+		SnapshotCacheTTL: 3 * time.Second,
+	}
+	h := gw.Handler()
+
+	// Enabled by default
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/status", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ai_enabled":true`) {
+		t.Fatalf("GET /api/v1/assistant/status = %d %s, want ai_enabled:true", rec.Code, rec.Body.String())
+	}
+
+	// Disable AI
+	recOff := httptest.NewRecorder()
+	h.ServeHTTP(recOff, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/status", bytes.NewBufferString(`{"enabled":false}`)))
+	if recOff.Code != http.StatusOK || !strings.Contains(recOff.Body.String(), `"ai_enabled":false`) {
+		t.Fatalf("POST disable = %d %s, want ai_enabled:false", recOff.Code, recOff.Body.String())
+	}
+
+	// Query while disabled -> 503 ai_disabled
+	recQ := httptest.NewRecorder()
+	h.ServeHTTP(recQ, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/query", bytes.NewBufferString(`{"question":"Hola"}`)))
+	if recQ.Code != http.StatusServiceUnavailable || !strings.Contains(recQ.Body.String(), `"ai_disabled":true`) {
+		t.Fatalf("query while disabled = %d %s, want 503 ai_disabled:true", recQ.Code, recQ.Body.String())
+	}
+
+	// Re-enable AI
+	recOn := httptest.NewRecorder()
+	h.ServeHTTP(recOn, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/status", bytes.NewBufferString(`{"enabled":true}`)))
+	if recOn.Code != http.StatusOK || !strings.Contains(recOn.Body.String(), `"ai_enabled":true`) {
+		t.Fatalf("POST enable = %d %s, want ai_enabled:true", recOn.Code, recOn.Body.String())
+	}
+
+	// PublicReadOnly blocks POST toggle with 403
+	gw.PublicReadOnly = true
+	recRO := httptest.NewRecorder()
+	h.ServeHTTP(recRO, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/status", bytes.NewBufferString(`{"enabled":false}`)))
+	if recRO.Code != http.StatusForbidden {
+		t.Fatalf("POST toggle in public-readonly = %d, want 403", recRO.Code)
 	}
 }

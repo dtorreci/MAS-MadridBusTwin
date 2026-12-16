@@ -1,14 +1,14 @@
 # AGENTS.md — Agent Context & Engineering Guide for `MAS-MadridBusTwin`
 
-## AVISO OBLIGATORIO — Actualización a Bindu 1.0.6
+## AVISO OBLIGATORIO — Actualización a Bindu 1.0.8
 
-Bindu ha sido actualizado a la versión **1.0.6** (`release_label=1.0.6`, `build_sha=db3f23fe`).
-Antes de modificar, validar o desplegar esta solución, **todos los agentes deben leer y atenerse estrictamente a toda la documentación oficial de Bindu 1.0.6**:
+Bindu ha sido actualizado a la versión **1.0.8** (`release_label=1.0.8`, `build_sha=022e8227`).
+Antes de modificar, validar o desplegar esta solución, **todos los agentes deben leer y atenerse estrictamente a toda la documentación oficial de Bindu 1.0.8**:
 
-- Índice de documentación por perfil: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/Bindu Docs Navigation by Profile.md`
-- Guía maestra para agentes: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/AGENTS.md`
-- Documentación completa de la release: `/home/dtorreci/.bindu/root/releases/1.0.6/public/console/docs/` y `/home/dtorreci/.bindu/root/releases/1.0.6/README.md`
-- SDK oficial BPR Go: `/home/dtorreci/.bindu/root/releases/1.0.6/sdk/`
+- Índice de documentación por perfil: `/home/dtorreci/.bindu/root/releases/1.0.8/public/console/docs/Bindu Docs Navigation by Profile.md`
+- Guía maestra para agentes: `/home/dtorreci/.bindu/root/releases/1.0.8/public/console/docs/AGENTS.md`
+- Documentación completa de la release: `/home/dtorreci/.bindu/root/releases/1.0.8/public/console/docs/` y `/home/dtorreci/.bindu/root/releases/1.0.8/README.md`
+- SDK oficial BPR Go: `/home/dtorreci/.bindu/root/releases/1.0.8/sdk/`
 
 ## REGLA DURA — Convivencia: tu solución no puede degradar a las demás
 

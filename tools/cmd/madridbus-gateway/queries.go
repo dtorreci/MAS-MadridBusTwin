@@ -436,6 +436,22 @@ type BusDelayAlertState struct {
 	UpdatedAt             string  `json:"updated_at"`
 }
 
+type BusDelayAdvisoryState struct {
+	AlertID             string  `json:"alert_id"`
+	LineID              string  `json:"line_id"`
+	LineLabel           string  `json:"line_label"`
+	BusID               string  `json:"bus_id"`
+	TargetStopID        string  `json:"target_stop_id"`
+	PredictedDelaySec   int     `json:"predicted_delay_sec"`
+	Severity            string  `json:"severity"`
+	RootCauseHypothesis string  `json:"root_cause_hypothesis"`
+	PassengerAdvisoryES string  `json:"passenger_advisory_es"`
+	DispatcherAction    string  `json:"dispatcher_action"`
+	ConfidenceScore     float64 `json:"confidence_score"`
+	CreatedAt           string  `json:"created_at"`
+	UpdatedAt           string  `json:"updated_at"`
+}
+
 func BuildLatestCorridorTrafficSQL() string {
 	return `SELECT
   "$when" AS updated_at,
@@ -493,6 +509,28 @@ func BuildLatestBusDelayAlertsSQL() string {
   COALESCE(json_extract(raw_json, '$.fields.summary'), '') AS summary
 FROM v_messages
 WHERE "$type" = 'BusDelayAlert'
+  AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 minutes')
+ORDER BY "$when" DESC
+LIMIT 20`
+}
+
+func BuildLatestBusDelayAdvisoriesSQL() string {
+	return `SELECT
+  "$when" AS updated_at,
+  COALESCE(json_extract(raw_json, '$.fields.alert_id'), '') AS alert_id,
+  COALESCE(json_extract(raw_json, '$.fields.line_id'), '') AS line_id,
+  COALESCE(json_extract(raw_json, '$.fields.line_label'), '') AS line_label,
+  COALESCE(json_extract(raw_json, '$.fields.bus_id'), '') AS bus_id,
+  COALESCE(json_extract(raw_json, '$.fields.target_stop_id'), '') AS target_stop_id,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.predicted_delay_sec') AS INTEGER), 0) AS predicted_delay_sec,
+  COALESCE(json_extract(raw_json, '$.fields.severity'), '') AS severity,
+  COALESCE(json_extract(raw_json, '$.fields.root_cause_hypothesis'), '') AS root_cause_hypothesis,
+  COALESCE(json_extract(raw_json, '$.fields.passenger_advisory_es'), '') AS passenger_advisory_es,
+  COALESCE(json_extract(raw_json, '$.fields.dispatcher_action'), '') AS dispatcher_action,
+  COALESCE(CAST(json_extract(raw_json, '$.fields.confidence_score') AS REAL), 0.0) AS confidence_score,
+  COALESCE(json_extract(raw_json, '$.fields.created_at'), '') AS created_at
+FROM v_messages
+WHERE "$type" = 'BusDelayAdvisory'
   AND "$when" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-60 minutes')
 ORDER BY "$when" DESC
 LIMIT 20`
@@ -570,6 +608,36 @@ func decodeBusDelayAlertRows(rows []map[string]any) []BusDelayAlertState {
 			PredictionExplanation: asString(r["prediction_explanation"]),
 			Summary:               asString(r["summary"]),
 			UpdatedAt:             asString(r["updated_at"]),
+		})
+	}
+	return out
+}
+
+func decodeBusDelayAdvisoryRows(rows []map[string]any) []BusDelayAdvisoryState {
+	out := make([]BusDelayAdvisoryState, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		alertID := asString(r["alert_id"])
+		if alertID != "" {
+			if seen[alertID] {
+				continue
+			}
+			seen[alertID] = true
+		}
+		out = append(out, BusDelayAdvisoryState{
+			AlertID:             alertID,
+			LineID:              asString(r["line_id"]),
+			LineLabel:           asString(r["line_label"]),
+			BusID:               asString(r["bus_id"]),
+			TargetStopID:        asString(r["target_stop_id"]),
+			PredictedDelaySec:   asInt(r["predicted_delay_sec"]),
+			Severity:            asString(r["severity"]),
+			RootCauseHypothesis: asString(r["root_cause_hypothesis"]),
+			PassengerAdvisoryES: asString(r["passenger_advisory_es"]),
+			DispatcherAction:    asString(r["dispatcher_action"]),
+			ConfidenceScore:     asFloat(r["confidence_score"]),
+			CreatedAt:           asString(r["created_at"]),
+			UpdatedAt:           asString(r["updated_at"]),
 		})
 	}
 	return out

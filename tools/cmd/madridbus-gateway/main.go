@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"madridbus-tools/pkg/twinstate"
@@ -51,6 +52,10 @@ type GatewayServer struct {
 	waMu       sync.Mutex
 	lastWATest time.Time
 
+	queryMu     sync.Mutex
+	lastQueryAt time.Time
+	aiDisabled  atomic.Bool
+
 	focusMu       sync.Mutex
 	lastFocusPoll time.Time
 	lastFocusLine string
@@ -60,6 +65,29 @@ type GatewayServer struct {
 	httpClient        *http.Client
 	crtmArrivesURL    string
 	emtArrivesBaseURL string
+
+	visOnce  sync.Once
+	visitors *VisitorTracker
+
+	cacheOnce   sync.Once
+	assistCache *AssistantCache
+}
+
+func (g *GatewayServer) assistantCache() *AssistantCache {
+	g.cacheOnce.Do(func() {
+		g.assistCache = NewAssistantCache(defaultAssistantCacheTTL, defaultAssistantCacheMaxEntries)
+	})
+	return g.assistCache
+}
+
+func (g *GatewayServer) currentAlertEpoch() string {
+	g.snapMu.Lock()
+	defer g.snapMu.Unlock()
+	if len(g.snapAlerts) == 0 {
+		return "0"
+	}
+	latest := g.snapAlerts[0]
+	return fmt.Sprintf("%d:%s:%s", len(g.snapAlerts), latest.AlertID, latest.CreatedAt)
 }
 
 func (g *GatewayServer) Handler() http.Handler {
@@ -74,11 +102,14 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/traffic/corridors", g.handleTrafficCorridors)
 	mux.HandleFunc("/api/v1/traffic/state", g.handleTrafficState)
 	mux.HandleFunc("/api/v1/traffic/ml-metrics", g.handleTrafficMLMetrics)
+	mux.HandleFunc("/api/v1/assistant/status", g.handleAssistantStatus)
+	mux.HandleFunc("/api/v1/assistant/query", g.handleAssistantQuery)
 	mux.HandleFunc("/api/v1/alerts/test-whatsapp", g.handleTestWhatsApp)
+	mux.HandleFunc("/api/v1/visitors", g.handleVisitors)
 	mux.Handle("/static/", staticFileHandler())
 	mux.HandleFunc("/favicon.ico", g.handleFavicon)
 	mux.HandleFunc("/", g.handleUI)
-	return securityHeaders(mux)
+	return g.wrapAccessTelemetry(securityHeaders(mux))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -179,6 +210,7 @@ func (g *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":                true,
 		"service":           "madridbus-gateway",
 		"public_readonly":   g.PublicReadOnly,
+		"ai_enabled":        g.IsAIEnabled(),
 		"emt_auth_status":   state.EMTAuthStatus,
 		"telemetry_mode":    state.TelemetryMode,
 		"ledger_backed":     state.LedgerBacked,
@@ -591,6 +623,168 @@ func (g *GatewayServer) handleTestWhatsApp(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// IsAIEnabled reports whether the interactive AI assistant is currently enabled.
+func (g *GatewayServer) IsAIEnabled() bool {
+	return !g.aiDisabled.Load()
+}
+
+// SetAIEnabled toggles the interactive AI assistant on or off at runtime.
+func (g *GatewayServer) SetAIEnabled(enabled bool) {
+	g.aiDisabled.Store(!enabled)
+}
+
+func (g *GatewayServer) handleAssistantStatus(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"ai_enabled":      g.IsAIEnabled(),
+			"public_readonly": g.PublicReadOnly,
+		})
+	case http.MethodPost:
+		if g.PublicReadOnly {
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "public-readonly mode: toggling AI is disabled"})
+			return
+		}
+		var req struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if r.Body != nil {
+			raw, _ := io.ReadAll(io.LimitReader(r.Body, 4<<10))
+			if len(bytesTrimSpace(raw)) > 0 {
+				if err := json.Unmarshal(raw, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+					return
+				}
+			}
+		}
+		if req.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "enabled boolean is required"})
+			return
+		}
+		g.SetAIEnabled(*req.Enabled)
+		log.Printf("assistant AI toggled: ai_enabled=%v", g.IsAIEnabled())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"ai_enabled": g.IsAIEnabled(),
+		})
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+	}
+}
+
+func (g *GatewayServer) handleAssistantQuery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	if !g.IsAIEnabled() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":          false,
+			"ai_disabled": true,
+			"error":       "El asistente IA está desactivado temporalmente por el operador.",
+		})
+		return
+	}
+	var req struct {
+		LineID   string `json:"line_id"`
+		StopID   string `json:"stop_id"`
+		Question string `json:"question"`
+	}
+	if r.Body != nil {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+		if len(bytesTrimSpace(raw)) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid JSON body"})
+				return
+			}
+		}
+	}
+	question := strings.TrimSpace(req.Question)
+	if question == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "question is required"})
+		return
+	}
+
+	g.queryMu.Lock()
+	if !g.lastQueryAt.IsZero() && time.Since(g.lastQueryAt) < 2*time.Second {
+		g.queryMu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "rate limited: wait 2s between assistant queries", "retry_after_seconds": 2})
+		return
+	}
+	g.lastQueryAt = time.Now()
+	g.queryMu.Unlock()
+
+	if g.Backend == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "Bindu MQTT backend not configured"})
+		return
+	}
+	if twinstate.IsUnsupportedPOIQuery(question) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"case_id": "local-scope-guard",
+			"reply": map[string]any{
+				"case_id":            "local-scope-guard",
+				"line_id":            "",
+				"stop_id":            "",
+				"answer_es":          "Eso no está cubierto por este asistente: no dispongo de búsqueda de comercios, supermercados, horarios de apertura ni rutas hasta locales. Solo puedo ayudarte con líneas, paradas, tiempos de trayecto entre paradas, retrasos e incidencias de los autobuses urbanos de Madrid.",
+				"recommended_action": "Indica una línea o dos paradas/zonas de autobús de Madrid (por ejemplo: de Plaza de Castilla a Plaza de Lima).",
+				"created_at":         time.Now().UTC().Format(time.RFC3339),
+			},
+		})
+		return
+	}
+	caseID := fmt.Sprintf("q-%d", time.Now().UnixNano())
+	resolvedLineID := req.LineID
+	var contextHint string
+	if g.Artifacts != nil {
+		var detLine string
+		detLine, contextHint = g.Artifacts.BuildAssistantContext(time.Now(), question, req.LineID, req.StopID)
+		if resolvedLineID == "" && detLine != "" {
+			resolvedLineID = detLine
+		}
+	}
+	alertEpoch := g.currentAlertEpoch()
+	if cached := g.assistantCache().Lookup(time.Now(), question, resolvedLineID, req.StopID, alertEpoch); cached.Hit {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":            true,
+			"case_id":       caseID,
+			"cached":        true,
+			"cache_mode":    cached.Mode,
+			"cache_age_sec": cached.AgeSec,
+			"reply":         cached.Reply,
+		})
+		return
+	}
+	env := StampBusQueryEnvelopeWithContext(g.BinduUser, caseID, resolvedLineID, req.StopID, question, contextHint)
+	replyEnv, err := g.Backend.RequestReply("BusQueryReply/+/+", env, caseID, 68*time.Second)
+	if err != nil {
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "case_id": caseID, "error": "El asistente tardó demasiado en responder (timeout 68s). Inténtalo de nuevo en unos segundos."})
+		return
+	}
+	fields, _ := replyEnv["fields"].(map[string]any)
+	if fields != nil {
+		if act, ok := fields["recommended_action"].(string); ok {
+			trimmed := strings.TrimSpace(act)
+			switch strings.ToLower(trimmed) {
+			case "", "null", "none", "n/a", "undefined":
+				fields["recommended_action"] = ""
+			default:
+				fields["recommended_action"] = trimmed
+			}
+		} else if fields["recommended_action"] == nil {
+			fields["recommended_action"] = ""
+		}
+		g.assistantCache().Store(time.Now(), question, resolvedLineID, req.StopID, alertEpoch, fields)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"cached":  false,
+		"case_id": caseID,
+		"reply":   fields,
+	})
+}
+
 func (g *GatewayServer) handleTrafficCorridors(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -623,6 +817,7 @@ func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Reques
 		edges       []CorridorEdgeState
 		predictions []BusDelayPredictionState
 		alerts      []BusDelayAlertState
+		advisories  []BusDelayAdvisoryState
 	)
 	if g.Backend != nil {
 		if rows, err := g.Backend.QuerySQL(BuildLatestCorridorTrafficSQL()); err == nil {
@@ -637,6 +832,10 @@ func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Reques
 			binduSQLOK = true
 			alerts = decodeBusDelayAlertRows(rows)
 		}
+		if rows, err := g.Backend.QuerySQL(BuildLatestBusDelayAdvisoriesSQL()); err == nil {
+			binduSQLOK = true
+			advisories = decodeBusDelayAdvisoryRows(rows)
+		}
 	}
 	if edges == nil {
 		edges = []CorridorEdgeState{}
@@ -647,6 +846,9 @@ func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Reques
 	if alerts == nil {
 		alerts = []BusDelayAlertState{}
 	}
+	if advisories == nil {
+		advisories = []BusDelayAdvisoryState{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"bindu_sql_ok": binduSQLOK,
@@ -655,6 +857,7 @@ func (g *GatewayServer) handleTrafficState(w http.ResponseWriter, r *http.Reques
 		"edges":        edges,
 		"predictions":  predictions,
 		"alerts":       alerts,
+		"advisories":   advisories,
 	})
 }
 
@@ -752,6 +955,10 @@ func main() {
 
 	defaultPublicRO := strings.EqualFold(strings.TrimSpace(os.Getenv("MADRIDBUS_PUBLIC_READONLY")), "true") ||
 		strings.TrimSpace(os.Getenv("MADRIDBUS_PUBLIC_READONLY")) == "1"
+	defaultAIEnabled := true
+	if rawAI := strings.TrimSpace(os.Getenv("MADRIDBUS_AI_ENABLED")); rawAI != "" {
+		defaultAIEnabled = !strings.EqualFold(rawAI, "false") && rawAI != "0"
+	}
 
 	var (
 		listenAddr     = flag.String("listen", defaultListen, "HTTP listen address")
@@ -762,6 +969,7 @@ func main() {
 		binduCA        = flag.String("bindu-ca", "", "Path to Bindu Cluster Root CA (.crt)")
 		binduInsecure  = flag.Bool("bindu-insecure", false, "Skip TLS verification on local loopback (dev only)")
 		publicReadOnly = flag.Bool("public-readonly", defaultPublicRO, "Public demo mode: hide operator phone/WhatsApp test, block POST mutations, store visitor stops in browser localStorage")
+		aiEnabled      = flag.Bool("ai-enabled", defaultAIEnabled, "Enable interactive AI assistant queries (can be toggled at runtime in operator mode)")
 	)
 	flag.Parse()
 
@@ -794,6 +1002,7 @@ func main() {
 		SnapshotCacheTTL: 3 * time.Second,
 		PublicReadOnly:   *publicReadOnly,
 	}
+	srv.SetAIEnabled(*aiEnabled)
 
 	httpSrv := &http.Server{
 		Addr:              *listenAddr,

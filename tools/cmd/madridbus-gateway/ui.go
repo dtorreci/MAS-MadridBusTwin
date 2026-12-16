@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=2.0.4">
+<link rel="stylesheet" href="/static/app.css?v=2.0.8">
 </head>
 <body>
 <div id="map"></div>
@@ -92,6 +92,7 @@ const viewerHTML = `<!doctype html>
     <button id="btn-overview" class="sec" data-i18n="overview_btn"></button>
     <button id="btn-north-zone" class="sec" data-action="north-zone" data-i18n="north_zone_btn"></button>
     <button id="btn-layers" class="sec" type="button" aria-expanded="false" aria-controls="layersPopover" data-i18n="layers_btn"></button>
+    <button id="btn-tour" class="sec tour-trigger-btn" type="button" data-i18n="tour_btn"></button>
     <select id="langSel" aria-label="Language">
       <option value="es">ES</option>
       <option value="en">EN</option>
@@ -182,6 +183,7 @@ const viewerHTML = `<!doctype html>
         <span data-i18n="tab_alerts"></span>
         <span id="alertsTabCount" class="tab-count" style="display:none">0</span>
       </button>
+      <button type="button" class="seg-tab" data-right-tab="assistant" data-i18n="tab_assistant"></button>
     </div>
 
     <section class="panel right-panel active" data-right-panel="stops" data-mobile-tab="stops">
@@ -222,6 +224,29 @@ const viewerHTML = `<!doctype html>
         <div id="waStatusMsg"></div>
       <div id="alertsList" class="scroll"></div>
     </section>
+
+    <section class="panel right-panel" data-right-panel="assistant" data-mobile-tab="assistant">
+      <div class="panel-hdr">
+        <h2 data-i18n="ai_query_hdr"></h2>
+        <div class="ai-hdr-actions">
+          <button id="aiToggleBtn" type="button" class="sm sec" style="display:none"></button>
+          <button id="aiClearBtn" type="button" class="sm sec" data-i18n="ai_clear_btn"></button>
+        </div>
+      </div>
+      <div id="aiAssistantBox" class="ai-chat-shell">
+        <div id="aiDisabledBanner" class="ai-disabled-banner" style="display:none" data-i18n="ai_disabled_banner"></div>
+        <div class="ai-chat-suggestions">
+          <button type="button" class="chip ai-sugg-chip" data-i18n="ai_sugg_1"></button>
+          <button type="button" class="chip ai-sugg-chip" data-i18n="ai_sugg_2"></button>
+          <button type="button" class="chip ai-sugg-chip" data-i18n="ai_sugg_3"></button>
+        </div>
+        <div id="aiChatLog" class="ai-chat-log scroll" aria-live="polite"></div>
+        <div class="ai-chat-composer">
+          <input id="aiQueryInput" type="text" maxlength="300" placeholder="Ej: ¿Cómo va la línea 27?" />
+          <button id="aiQueryBtn" type="button" class="sm" data-i18n="ai_query_btn"></button>
+        </div>
+      </div>
+    </section>
   </div>
 </aside>
 
@@ -246,6 +271,7 @@ const viewerHTML = `<!doctype html>
   <button type="button" class="mobile-tab-btn" data-tab-target="stops" data-i18n="tab_stops"></button>
   <button type="button" class="mobile-tab-btn" data-tab-target="traffic" data-i18n="tab_traffic_short"></button>
   <button type="button" class="mobile-tab-btn" data-tab-target="alerts" data-i18n="tab_alerts"></button>
+  <button type="button" class="mobile-tab-btn" data-tab-target="assistant" data-i18n="tab_assistant_short"></button>
   <button type="button" id="mobileSheetToggle" class="mobile-tab-btn sec" data-i18n="sheet_hide"></button>
 </nav>
 
@@ -268,9 +294,34 @@ const viewerHTML = `<!doctype html>
   </div>
 </div>
 
+<div id="tourModal" class="tour-overlay" role="dialog" aria-modal="true" aria-labelledby="tourTitle" style="display:none">
+  <div class="tour-card">
+    <div class="tour-hdr">
+      <span id="tourStepBadge" class="badge b-acc">1 / 6</span>
+      <button type="button" id="tourCloseBtn" class="modal-close-btn" aria-label="Cerrar">×</button>
+    </div>
+    <h3 id="tourTitle" class="tour-title"></h3>
+    <div id="tourMedia" class="tour-media" style="display:none">
+      <img id="tourGif" class="tour-gif" src="" alt="">
+    </div>
+    <p id="tourBody" class="tour-body"></p>
+    <div id="tourTip" class="tour-tip"></div>
+    <div class="tour-footer">
+      <label class="tour-dontshow">
+        <input type="checkbox" id="tourDontShowChk">
+        <span data-i18n="tour_dont_show"></span>
+      </label>
+      <div class="tour-actions">
+        <button type="button" id="tourPrevBtn" class="sec sm" data-i18n="tour_prev"></button>
+        <button type="button" id="tourNextBtn" class="sm" data-i18n="tour_next"></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=2.0.4"></script>
+<script src="/static/app.js?v=2.0.14"></script>
 </body>
 </html>
 `

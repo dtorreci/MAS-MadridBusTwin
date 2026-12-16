@@ -9,10 +9,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -133,6 +135,126 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
+func (c *Client) nextPacketID() uint16 {
+	pktID := c.nextID
+	c.nextID++
+	if c.nextID == 0 {
+		c.nextID = 1
+	}
+	return pktID
+}
+
+// SubscribeQoS1 subscribes to an MQTT topic filter with QoS 1 and waits for SUBACK.
+func (c *Client) SubscribeQoS1(topic string) error {
+	if strings.TrimSpace(topic) == "" {
+		return fmt.Errorf("bindumqtt: subscribe topic is empty")
+	}
+	if err := c.conn.SetDeadline(time.Now().Add(c.to)); err != nil {
+		return err
+	}
+	pktID := c.nextPacketID()
+	var body bytes.Buffer
+	_ = binary.Write(&body, binary.BigEndian, pktID)
+	writeMQTTString(&body, topic)
+	body.WriteByte(0x01) // QoS 1
+
+	var pkt bytes.Buffer
+	pkt.WriteByte(0x82) // SUBSCRIBE (type 8, required flags 0010)
+	writeRemainingLength(&pkt, body.Len())
+	pkt.Write(body.Bytes())
+
+	if _, err := c.conn.Write(pkt.Bytes()); err != nil {
+		return fmt.Errorf("bindumqtt: write SUBSCRIBE: %w", err)
+	}
+
+	hdr, data, err := c.readPacket()
+	if err != nil {
+		return fmt.Errorf("bindumqtt: read SUBACK: %w", err)
+	}
+	if hdr>>4 != 9 || len(data) < 3 {
+		return fmt.Errorf("bindumqtt: expected SUBACK, got packet type %d", hdr>>4)
+	}
+	if gotID := binary.BigEndian.Uint16(data[:2]); gotID != pktID {
+		return fmt.Errorf("bindumqtt: SUBACK packet id mismatch (%d != %d)", gotID, pktID)
+	}
+	if data[2] == 0x80 {
+		return fmt.Errorf("bindumqtt: SUBACK rejected for topic %q", topic)
+	}
+	return nil
+}
+
+// RequestReply subscribes to replyTopic, publishes payload to publishTopic with QoS 1,
+// and waits up to timeout for a JSON envelope matching correlationID via "$correlation_id"
+// or "fields.case_id".
+func (c *Client) RequestReply(replyTopic, publishTopic string, payload []byte, correlationID string, timeout time.Duration) (map[string]any, error) {
+	if strings.TrimSpace(correlationID) == "" {
+		return nil, fmt.Errorf("bindumqtt: correlationID is required")
+	}
+	if timeout <= 0 {
+		timeout = c.to
+	}
+	if err := c.SubscribeQoS1(replyTopic); err != nil {
+		return nil, err
+	}
+	if err := c.PublishQoS1(publishTopic, payload); err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(timeout)
+	if err := c.conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+
+	for {
+		hdr, data, err := c.readPacket()
+		if err != nil {
+			return nil, fmt.Errorf("bindumqtt: waiting for reply on %q: %w", replyTopic, err)
+		}
+		if hdr>>4 != 3 { // ignore non-PUBLISH (e.g. PINGRESP)
+			continue
+		}
+		if len(data) < 2 {
+			continue
+		}
+		tLen := int(binary.BigEndian.Uint16(data[:2]))
+		pos := 2 + tLen
+		if pos > len(data) {
+			continue
+		}
+		qos := (hdr >> 1) & 0x03
+		if qos > 0 {
+			if pos+2 > len(data) {
+				continue
+			}
+			pubID := binary.BigEndian.Uint16(data[pos : pos+2])
+			pos += 2
+			if qos == 1 {
+				_, _ = c.conn.Write([]byte{0x40, 0x02, byte(pubID >> 8), byte(pubID)})
+			}
+		}
+
+		var env map[string]any
+		if err := json.Unmarshal(data[pos:], &env); err != nil {
+			continue
+		}
+		if matchCorrelation(env, correlationID) {
+			return env, nil
+		}
+	}
+}
+
+func matchCorrelation(env map[string]any, correlationID string) bool {
+	if v, ok := env["$correlation_id"].(string); ok && v == correlationID {
+		return true
+	}
+	if fields, ok := env["fields"].(map[string]any); ok {
+		if v, ok := fields["case_id"].(string); ok && v == correlationID {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) connect(clientID, username, password string) error {
 	if err := c.conn.SetDeadline(time.Now().Add(c.to)); err != nil {
 		return err
@@ -148,7 +270,7 @@ func (c *Client) connect(clientID, username, password string) error {
 		flags |= 0x40
 	}
 	body.WriteByte(flags)
-	_ = binary.Write(&body, binary.BigEndian, uint16(30)) // Keep Alive 30s
+	_ = binary.Write(&body, binary.BigEndian, uint16(120)) // Keep Alive 120s
 
 	writeMQTTString(&body, clientID)
 	if username != "" {

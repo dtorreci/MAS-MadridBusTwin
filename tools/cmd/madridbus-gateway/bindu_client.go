@@ -17,10 +17,11 @@ import (
 
 const LockedWhatsAppRecipient = "[Phone-here]"
 
-// BinduBackend abstracts Bindu's official MQTT ingress (bindu/in) and read-only SQL API (/api/v1/messages/sql).
+// BinduBackend abstracts Bindu's official MQTT ingress (bindu/in), request-reply, and read-only SQL API (/api/v1/messages/sql).
 type BinduBackend interface {
 	PublishBatch(envelopes []map[string]any) (int, error)
 	QuerySQL(sql string) ([]map[string]any, error)
+	RequestReply(replyTopic string, envelope map[string]any, correlationID string, timeout time.Duration) (map[string]any, error)
 }
 
 // UnavailableBinduBackend is used when BINDU_AUTH_USER/BINDU_AUTH_PASS are not configured
@@ -34,6 +35,10 @@ func (u *UnavailableBinduBackend) PublishBatch(_ []map[string]any) (int, error) 
 }
 
 func (u *UnavailableBinduBackend) QuerySQL(_ string) ([]map[string]any, error) {
+	return nil, fmt.Errorf("bindu backend unavailable: %s", u.Reason)
+}
+
+func (u *UnavailableBinduBackend) RequestReply(_ string, _ map[string]any, _ string, _ time.Duration) (map[string]any, error) {
 	return nil, fmt.Errorf("bindu backend unavailable: %s", u.Reason)
 }
 
@@ -112,6 +117,59 @@ func (b *LiveBinduBackend) PublishBatch(envelopes []map[string]any) (int, error)
 		published++
 	}
 	return published, nil
+}
+
+// RequestReply subscribes to replyTopic over MQTTS, publishes envelope to "bindu/in",
+// and waits up to timeout for a correlated reply matching correlationID.
+func (b *LiveBinduBackend) RequestReply(replyTopic string, envelope map[string]any, correlationID string, timeout time.Duration) (map[string]any, error) {
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request envelope: %w", err)
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	cli, err := bindumqtt.Dial(bindumqtt.Config{
+		Addr:     b.MQTTAddr,
+		Username: b.Username,
+		Password: b.Password,
+		CAFile:   b.CAFile,
+		Insecure: b.Insecure,
+		Timeout:  timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+	return cli.RequestReply(replyTopic, "bindu/in", raw, correlationID, timeout)
+}
+
+// StampBusQueryEnvelope creates a BusQueryRequest envelope correlated via $correlation_id and fields.case_id.
+func StampBusQueryEnvelope(binduUser, caseID, lineID, stopID, question string) map[string]any {
+	return StampBusQueryEnvelopeWithContext(binduUser, caseID, lineID, stopID, question, "")
+}
+
+// StampBusQueryEnvelopeWithContext creates a BusQueryRequest envelope enriched with GTFS/live context_hint.
+func StampBusQueryEnvelopeWithContext(binduUser, caseID, lineID, stopID, question, contextHint string) map[string]any {
+	if strings.TrimSpace(binduUser) == "" {
+		binduUser = "admin"
+	}
+	fields := map[string]any{
+		"case_id":      caseID,
+		"line_id":      sanitizeShort(lineID, 24),
+		"stop_id":      sanitizeShort(stopID, 24),
+		"question":     sanitizeShort(question, 400),
+		"context_hint": sanitizeShort(contextHint, 900),
+	}
+	return map[string]any{
+		"$type":           "BusQueryRequest",
+		"$group":          "mesh",
+		"$producer":       "madridbus-gateway",
+		"$user":           binduUser,
+		"$when":           time.Now().UTC().Format(time.RFC3339),
+		"$correlation_id": caseID,
+		"fields":          fields,
+	}
 }
 
 // QuerySQL executes a strictly read-only SQL query via Bindu's official POST /api/v1/messages/sql endpoint.
