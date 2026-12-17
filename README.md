@@ -122,3 +122,13 @@ Open **`http://127.0.0.1:8789/`** (or your Cloudflare Tunnel hostname pointing t
 - **3D buildings:** Dirección General del Catastro — INSPIRE `28900-MADRID`.
 - **Transit data:** EMT Madrid MobilityLabs & CRTM Open Data (GTFS / GTFS-RT).
 - **Frontend rendering:** [MapLibre GL JS](https://maplibre.org/) `4.7.1` (BSD-3-Clause) and [deck.gl](https://deck.gl/) `9.0.35` (MIT), self-hosted with SRI SHA-384 verification.
+
+---
+
+## License
+
+Required Notice: Copyright (c) 2026 dtorreci (https://github.com/dtorreci)
+
+This project is licensed under the **PolyForm Noncommercial License 1.0.0** — see [LICENSE](LICENSE) or <https://polyformproject.org/licenses/noncommercial/1.0.0>.
+
+For commercial licenses or permissions outside the noncommercial scope, please contact **dtorreci** via GitHub (<https://github.com/dtorreci>).
