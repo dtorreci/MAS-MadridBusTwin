@@ -882,6 +882,29 @@ input:focus, select:focus {
   pointer-events: none;
   white-space: nowrap;
 }
+.attrib strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.attrib a {
+  pointer-events: auto;
+  color: var(--acc);
+  text-decoration: underline;
+  text-decoration-color: rgba(56, 189, 248, 0.55);
+  text-underline-offset: 2px;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
+  transition: color 0.15s ease, text-decoration-color 0.15s ease, text-shadow 0.15s ease;
+}
+.attrib a strong {
+  color: inherit;
+  font-weight: 700;
+}
+.attrib a:hover {
+  color: #7dd3fc;
+  text-decoration-color: #7dd3fc;
+  text-shadow: 0 0 12px rgba(125, 211, 252, 0.6);
+}
 
 .mobile-tabs { display: none; }
 

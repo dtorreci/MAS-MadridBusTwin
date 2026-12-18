@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=2.0.8">
+<link rel="stylesheet" href="/static/app.css?v=2.0.13">
 </head>
 <body>
 <div id="map"></div>
@@ -263,7 +263,7 @@ const viewerHTML = `<!doctype html>
   </div>
 </div>
 
-<div class="attrib">© OpenStreetMap contributors · OpenFreeMap · D. G. del Catastro (28900-MADRID) · EMT Madrid</div>
+<div class="attrib">© OpenStreetMap contributors · OpenFreeMap · D. G. del Catastro · EMT Madrid · Powered by <a href="https://github.com/carloarteaga/bindu-mas-docs" target="_blank" rel="noopener noreferrer" title="Documentación de Bindu MAS en GitHub"><strong>Bindu</strong> ↗</a></div>
 
 <nav id="mobileTabs" class="mobile-tabs" aria-label="Paneles">
   <button type="button" class="mobile-tab-btn active" data-tab-target="bus" data-i18n="tab_bus"></button>
@@ -321,7 +321,7 @@ const viewerHTML = `<!doctype html>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=2.0.14"></script>
+<script src="/static/app.js?v=2.0.16"></script>
 </body>
 </html>
 `
