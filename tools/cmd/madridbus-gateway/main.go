@@ -71,6 +71,9 @@ type GatewayServer struct {
 
 	cacheOnce   sync.Once
 	assistCache *AssistantCache
+
+	cbOnce    sync.Once
+	aiBreaker *AICircuitBreaker
 }
 
 func (g *GatewayServer) assistantCache() *AssistantCache {
@@ -640,6 +643,7 @@ func (g *GatewayServer) handleAssistantStatus(w http.ResponseWriter, r *http.Req
 			"ok":              true,
 			"ai_enabled":      g.IsAIEnabled(),
 			"public_readonly": g.PublicReadOnly,
+			"ai_circuit":      g.aiCircuitBreaker().Snapshot(time.Now()),
 		})
 	case http.MethodPost:
 		if g.PublicReadOnly {
@@ -756,12 +760,37 @@ func (g *GatewayServer) handleAssistantQuery(w http.ResponseWriter, r *http.Requ
 		})
 		return
 	}
+	cb := g.aiCircuitBreaker()
+	acq, retrySec := cb.Acquire(time.Now())
+	if acq == AcquireRejectedOpen {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":                  false,
+			"case_id":             caseID,
+			"ai_disabled":         true,
+			"ai_circuit_open":     true,
+			"retry_after_seconds": retrySec,
+			"error":               fmt.Sprintf("El asistente IA está en pausa automática por saturación. Reintento automático en %ds.", retrySec),
+		})
+		return
+	}
+	if acq == AcquireRejectedBusy {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":                  false,
+			"case_id":             caseID,
+			"retry_after_seconds": retrySec,
+			"error":               "El asistente IA está atendiendo otras consultas en este momento. Inténtalo de nuevo en unos segundos.",
+		})
+		return
+	}
+	isProbe := acq == AcquireAllowedProbe
 	env := StampBusQueryEnvelopeWithContext(g.BinduUser, caseID, resolvedLineID, req.StopID, question, contextHint)
 	replyEnv, err := g.Backend.RequestReply("BusQueryReply/+/+", env, caseID, 68*time.Second)
 	if err != nil {
+		cb.RecordFailure(time.Now(), isProbe, err.Error())
 		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "case_id": caseID, "error": "El asistente tardó demasiado en responder (timeout 68s). Inténtalo de nuevo en unos segundos."})
 		return
 	}
+	cb.RecordSuccess(isProbe)
 	fields, _ := replyEnv["fields"].(map[string]any)
 	if fields != nil {
 		if act, ok := fields["recommended_action"].(string); ok {
