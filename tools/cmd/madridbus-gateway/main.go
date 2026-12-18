@@ -36,9 +36,10 @@ type GatewayServer struct {
 	SavedStops     *twinstate.SavedStopsStore
 	Backend        BinduBackend
 	BinduUser      string
-	Cooldown         time.Duration
-	SnapshotCacheTTL time.Duration
-	PublicReadOnly   bool
+	Cooldown           time.Duration
+	SnapshotCacheTTL   time.Duration
+	BinduStatsCacheTTL time.Duration
+	PublicReadOnly     bool
 
 	snapMu        sync.Mutex
 	snapAt        time.Time
@@ -74,6 +75,10 @@ type GatewayServer struct {
 
 	cbOnce    sync.Once
 	aiBreaker *AICircuitBreaker
+
+	binduStatsMu     sync.Mutex
+	binduStatsAt     time.Time
+	binduStatsCached *BinduProcessingStats
 }
 
 func (g *GatewayServer) assistantCache() *AssistantCache {
@@ -105,6 +110,7 @@ func (g *GatewayServer) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/traffic/corridors", g.handleTrafficCorridors)
 	mux.HandleFunc("/api/v1/traffic/state", g.handleTrafficState)
 	mux.HandleFunc("/api/v1/traffic/ml-metrics", g.handleTrafficMLMetrics)
+	mux.HandleFunc("/api/v1/bindu/stats", g.handleBinduStats)
 	mux.HandleFunc("/api/v1/assistant/status", g.handleAssistantStatus)
 	mux.HandleFunc("/api/v1/assistant/query", g.handleAssistantQuery)
 	mux.HandleFunc("/api/v1/alerts/test-whatsapp", g.handleTestWhatsApp)
@@ -915,6 +921,61 @@ func (g *GatewayServer) handleTrafficMLMetrics(w http.ResponseWriter, r *http.Re
 	})
 }
 
+func (g *GatewayServer) handleBinduStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	if g.BinduStatsCacheTTL > 0 {
+		g.binduStatsMu.Lock()
+		if g.binduStatsCached != nil && time.Since(g.binduStatsAt) < g.BinduStatsCacheTTL {
+			cached := *g.binduStatsCached
+			cached.Cached = true
+			g.binduStatsMu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":           true,
+				"bindu_sql_ok": true,
+				"stats":        cached,
+			})
+			return
+		}
+		g.binduStatsMu.Unlock()
+	}
+
+	var (
+		binduSQLOK bool
+		stats      BinduProcessingStats
+	)
+	if g.Backend != nil {
+		if rows, err := g.Backend.QuerySQL(BuildBinduProcessingStatsSQL()); err == nil {
+			binduSQLOK = true
+			stats = decodeBinduProcessingStats(rows)
+			if sumRows, sErr := g.Backend.QuerySQL(BuildSignalFlowSummarySQL()); sErr == nil && len(sumRows) > 0 {
+				mergeSignalFlowSummaryRows(&stats, sumRows, time.Now().UTC())
+			} else if sErr != nil {
+				log.Printf("bindu signal flow summary sql error: %v", sErr)
+			}
+			if g.BinduStatsCacheTTL > 0 {
+				g.binduStatsMu.Lock()
+				cp := stats
+				g.binduStatsCached = &cp
+				g.binduStatsAt = time.Now()
+				g.binduStatsMu.Unlock()
+			}
+		} else {
+			log.Printf("bindu stats sql error: %v", err)
+		}
+	}
+	if !binduSQLOK {
+		stats = decodeBinduProcessingStats(nil)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"bindu_sql_ok": binduSQLOK,
+		"stats":        stats,
+	})
+}
+
 func loadMLMetricsFallback(modelPath string) *MLModelMetricsState {
 	raw, err := os.ReadFile(modelPath)
 	if err != nil {
@@ -1027,9 +1088,10 @@ func main() {
 		SavedStops:     stopsStore,
 		Backend:        backend,
 		BinduUser:      binduUser,
-		Cooldown:         30 * time.Second,
-		SnapshotCacheTTL: 3 * time.Second,
-		PublicReadOnly:   *publicReadOnly,
+		Cooldown:           30 * time.Second,
+		SnapshotCacheTTL:   3 * time.Second,
+		BinduStatsCacheTTL: 15 * time.Second,
+		PublicReadOnly:     *publicReadOnly,
 	}
 	srv.SetAIEnabled(*aiEnabled)
 

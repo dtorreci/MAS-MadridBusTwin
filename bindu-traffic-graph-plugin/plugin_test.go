@@ -167,11 +167,11 @@ func TestOnEventTrafficPollTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OnEvent: %v", err)
 	}
-	if len(msgs) != 4 {
-		t.Fatalf("expected 4 messages (Snapshot, CorridorTrafficState, BusDelayPrediction, MLModelMetrics), got %d", len(msgs))
+	if len(msgs) != 5 {
+		t.Fatalf("expected 5 messages (Snapshot, CorridorTrafficState, BusDelayPrediction, MLModelMetrics, SignalFlowSummary), got %d", len(msgs))
 	}
-	if msgs[0].Type != "TrafficSensorSnapshot" || msgs[1].Type != "CorridorTrafficState" || msgs[2].Type != "BusDelayPrediction" || msgs[3].Type != "MLModelMetrics" {
-		t.Fatalf("unexpected message types: %s, %s, %s, %s", msgs[0].Type, msgs[1].Type, msgs[2].Type, msgs[3].Type)
+	if msgs[0].Type != "TrafficSensorSnapshot" || msgs[1].Type != "CorridorTrafficState" || msgs[2].Type != "BusDelayPrediction" || msgs[3].Type != "MLModelMetrics" || msgs[4].Type != "SignalFlowSummary" {
+		t.Fatalf("unexpected message types: %s, %s, %s, %s, %s", msgs[0].Type, msgs[1].Type, msgs[2].Type, msgs[3].Type, msgs[4].Type)
 	}
 	_ = p.Shutdown(nil)
 	_ = context.Background()
@@ -280,7 +280,16 @@ func TestTransitAlertFusionAndMLPrediction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alert OnEvent: %v", err)
 	}
-	alertPred := msgsAlert[len(msgsAlert)-1].Payload
+	var alertPred map[string]any
+	for _, m := range msgsAlert {
+		if m.Type == "BusDelayPrediction" {
+			alertPred = m.Payload
+			break
+		}
+	}
+	if alertPred == nil {
+		t.Fatalf("expected BusDelayPrediction in alert OnEvent")
+	}
 	alertDelay := alertPred["predicted_delay_sec"].(int)
 	if alertDelay <= baseDelay {
 		t.Fatalf("expected ML delay with active manifestacion (%d) > baseline (%d)", alertDelay, baseDelay)

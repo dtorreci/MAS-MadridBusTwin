@@ -146,6 +146,7 @@ func (p *TrafficGraphPlugin) Handshake() sdk.HandshakeInfo {
 			"CorridorTrafficState",
 			"BusDelayPrediction",
 			"MLModelMetrics",
+			"SignalFlowSummary",
 		},
 		Capabilities: []string{
 			"timer:cron",
@@ -362,7 +363,32 @@ func (p *TrafficGraphPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.M
 	}
 	tickCtx, cancel := context.WithTimeout(baseCtx, 25*time.Second)
 	defer cancel()
-	return p.runTrafficCycle(tickCtx, ctx)
+	msgs, err := p.runTrafficCycle(tickCtx, ctx)
+	if err != nil {
+		return msgs, err
+	}
+	counts := map[string]int{"TrafficPollTrigger": 1}
+	for _, m := range msgs {
+		if m.Type == "TrafficSensorSnapshot" {
+			counts[m.Type]++
+		}
+	}
+	if rawCounts, mErr := json.Marshal(counts); mErr == nil {
+		nowISO := time.Now().UTC().Format(time.RFC3339)
+		msgs = append(msgs, sdk.Message{
+			Type: "SignalFlowSummary",
+			Payload: map[string]any{
+				"$producer":       "bindu-traffic-graph-plugin",
+				"$group":          "madrid-traffic",
+				"$when":           nowISO,
+				"producer_plugin": "bindu-traffic-graph-plugin",
+				"counts_json":     string(rawCounts),
+				"window_sec":      300,
+				"recorded_at":     nowISO,
+			},
+		})
+	}
+	return msgs, nil
 }
 
 func (p *TrafficGraphPlugin) recordArrivalObservation(payload map[string]any, now time.Time) {

@@ -59,6 +59,10 @@ type MadridBusPlugin struct {
 	vehLastSent map[string]alertDigest
 	arrLastSent map[string]alertDigest
 
+	sigMu        sync.Mutex
+	sigCounts    map[string]int
+	sigLastFlush time.Time
+
 	shutdownMu sync.Mutex
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -114,6 +118,8 @@ func NewMadridBusPlugin() *MadridBusPlugin {
 		alertLastSent:     make(map[string]alertDigest),
 		vehLastSent:       make(map[string]alertDigest),
 		arrLastSent:       make(map[string]alertDigest),
+		sigCounts:         make(map[string]int),
+		sigLastFlush:      time.Now().UTC(),
 		lifeCtx:           lifeCtx,
 		lifeCancel:        lifeCancel,
 	}
@@ -143,6 +149,7 @@ func (p *MadridBusPlugin) Handshake() sdk.HandshakeInfo {
 			"RawStopArrival",
 			"BusVehicleTripStats",
 			"TransitAlertEvent",
+			"SignalFlowSummary",
 		},
 		Capabilities: []string{
 			"timer:cron",
@@ -258,8 +265,10 @@ func (p *MadridBusPlugin) OnEvent(ctx *sdk.Context, event sdk.Event) ([]sdk.Mess
 	case "BatchIngestionTrigger":
 		return p.handleBatchIngestionTrigger(ctx, event)
 	case "EMTSessionToken":
+		p.recordSignalFlow("EMTSessionToken", 1)
 		return p.handleEMTSessionToken(ctx, event.Payload)
 	case "TransitPollTrigger":
+		p.recordSignalFlow("TransitPollTrigger", 1)
 		lineCSV := strField(event.Payload, "line_ids_csv")
 		stopCSV := strField(event.Payload, "stop_ids_csv")
 		useLive := boolField(event.Payload, "use_live_api", true)
@@ -818,7 +827,71 @@ func (p *MadridBusPlugin) runTransitTick(tickCtx context.Context, ctx *sdk.Conte
 		}
 	}
 
+	for _, m := range out {
+		if m.Type == "RawBusTelemetry" || m.Type == "RawStopArrival" {
+			p.recordSignalFlow(m.Type, 1)
+		}
+	}
+	if sumMsg, ok := p.flushSignalFlowIfDue(time.Now().UTC(), 60*time.Second); ok {
+		out = append(out, sumMsg)
+	}
+
 	return out, nil
+}
+
+func (p *MadridBusPlugin) recordSignalFlow(msgType string, delta int) {
+	if msgType == "" || delta <= 0 {
+		return
+	}
+	p.sigMu.Lock()
+	if p.sigCounts == nil {
+		p.sigCounts = make(map[string]int)
+	}
+	p.sigCounts[msgType] += delta
+	p.sigMu.Unlock()
+}
+
+func (p *MadridBusPlugin) flushSignalFlowIfDue(now time.Time, interval time.Duration) (sdk.Message, bool) {
+	p.sigMu.Lock()
+	defer p.sigMu.Unlock()
+	if p.sigLastFlush.IsZero() {
+		p.sigLastFlush = now
+		return sdk.Message{}, false
+	}
+	elapsed := now.Sub(p.sigLastFlush)
+	if elapsed < interval || len(p.sigCounts) == 0 {
+		return sdk.Message{}, false
+	}
+	countsCopy := make(map[string]int, len(p.sigCounts))
+	total := 0
+	for k, v := range p.sigCounts {
+		if v > 0 {
+			countsCopy[k] = v
+			total += v
+		}
+	}
+	p.sigCounts = make(map[string]int)
+	p.sigLastFlush = now
+	if total == 0 {
+		return sdk.Message{}, false
+	}
+	rawCounts, err := json.Marshal(countsCopy)
+	if err != nil {
+		return sdk.Message{}, false
+	}
+	nowISO := now.UTC().Format(time.RFC3339)
+	return sdk.Message{
+		Type: "SignalFlowSummary",
+		Payload: map[string]any{
+			"$producer":       "bindu-madridbus-plugin",
+			"$group":          "mesh",
+			"$when":           nowISO,
+			"producer_plugin": "bindu-madridbus-plugin",
+			"counts_json":     string(rawCounts),
+			"window_sec":      int(elapsed.Seconds()),
+			"recorded_at":     nowISO,
+		},
+	}, true
 }
 
 func (p *MadridBusPlugin) selectBoundedVehicles(

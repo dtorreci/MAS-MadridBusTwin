@@ -1582,6 +1582,45 @@
           "description": "ISO-8601 UTC timestamp."
         }
       ]
+    },
+    {
+      "name": "SignalFlowSummary",
+      "version": "1.0.0",
+      "emoji": "📊",
+      "description": "Bounded periodic counter summary of in-memory (persist: false) signals emitted or handled by BPR plugins, enabling unified throughput observability without persisting raw telemetry payloads.",
+      "retentionMode": "count",
+      "retentionValue": 100,
+      "persist": true,
+      "routing": [
+        "local"
+      ],
+      "properties": [
+        {
+          "name": "producer_plugin",
+          "type": "string",
+          "required": true,
+          "description": "Plugin identifier emitting this signal flow summary."
+        },
+        {
+          "name": "counts_json",
+          "type": "string",
+          "required": true,
+          "description": "JSON object mapping ephemeral message type names to counts since the previous summary."
+        },
+        {
+          "name": "window_sec",
+          "type": "integer",
+          "required": true,
+          "description": "Elapsed seconds covered by this summary window.",
+          "minimum": 0
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "required": true,
+          "description": "ISO-8601 UTC timestamp."
+        }
+      ]
     }
   ]
 }

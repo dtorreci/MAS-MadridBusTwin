@@ -12,7 +12,8 @@
     "TrafficSensorSnapshot",
     "CorridorTrafficState",
     "BusDelayPrediction",
-    "MLModelMetrics"
+    "MLModelMetrics",
+    "SignalFlowSummary"
   ],
   "capabilities": [
     "timer:cron",

@@ -37,7 +37,8 @@
         "BusDelayAdvisory@1.0.0",
         "BusQueryRequest@1.0.0",
         "BusQueryReply@1.0.0",
-        "MLModelMetrics@1.0.0"
+        "MLModelMetrics@1.0.0",
+        "SignalFlowSummary@1.0.0"
       ],
       "cel_reactors": [
         "madridbus-vehicle-twin-materializer",

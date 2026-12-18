@@ -14,7 +14,8 @@
     "RawBusTelemetry",
     "RawStopArrival",
     "BusVehicleTripStats",
-    "TransitAlertEvent"
+    "TransitAlertEvent",
+    "SignalFlowSummary"
   ],
   "capabilities": [
     "timer:cron",

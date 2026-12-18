@@ -32,6 +32,7 @@ type mockBinduBackend struct {
 	replyEnv          map[string]any
 	replyErr          error
 	publishedEnv      []map[string]any
+	sqlFn             func(string) ([]map[string]any, error)
 }
 
 func (m *mockBinduBackend) PublishBatch(envelopes []map[string]any) (int, error) {
@@ -44,6 +45,9 @@ func (m *mockBinduBackend) PublishBatch(envelopes []map[string]any) (int, error)
 func (m *mockBinduBackend) QuerySQL(sql string) ([]map[string]any, error) {
 	if m.sqlErr != nil {
 		return nil, m.sqlErr
+	}
+	if m.sqlFn != nil {
+		return m.sqlFn(sql)
 	}
 	switch {
 	case strings.Contains(sql, "'BusVehicleTwin'"):
@@ -697,5 +701,134 @@ func TestAssistantToggleAndKillSwitch(t *testing.T) {
 	h.ServeHTTP(recRO, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/status", bytes.NewBufferString(`{"enabled":false}`)))
 	if recRO.Code != http.StatusForbidden {
 		t.Fatalf("POST toggle in public-readonly = %d, want 403", recRO.Code)
+	}
+}
+
+func TestBinduStatsEndpoint(t *testing.T) {
+	sql := BuildBinduProcessingStatsSQL()
+	if !strings.Contains(sql, `"$type" IN (`) || !strings.Contains(sql, `"$arriveTime" >= strftime(`) {
+		t.Fatalf("unexpected Bindu stats SQL: %s", sql)
+	}
+	if strings.Contains(sql, `datetime(`) {
+		t.Fatalf("Bindu stats SQL must not wrap $when/$arriveTime in datetime(): %s", sql)
+	}
+
+	dir := t.TempDir()
+	stops, err := twinstate.NewSavedStopsStore(filepath.Join(dir, "saved_stops.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlCalls := 0
+	backend := &mockBinduBackend{
+		sqlFn: func(q string) ([]map[string]any, error) {
+			if strings.Contains(q, `GROUP BY "$type"`) {
+				sqlCalls++
+				return []map[string]any{
+					{
+						"msg_type":       "BusVehicleTwin",
+						"count_5m":       150,
+						"count_1h":       1800,
+						"avg_latency_ms": 12.5,
+						"last_seen":      "2026-12-18T21:57:00Z",
+					},
+					{
+						"msg_type":       "BusStopArrival",
+						"count_5m":       50,
+						"count_1h":       600,
+						"avg_latency_ms": 20.5,
+						"last_seen":      "2026-12-18T21:56:55Z",
+					},
+				}, nil
+			}
+			return nil, nil
+		},
+	}
+	gw := &GatewayServer{
+		Artifacts:          twinstate.NewArtifactStore(dir),
+		SavedStops:         stops,
+		Backend:            backend,
+		BinduStatsCacheTTL: 15 * time.Second,
+		PublicReadOnly:     true,
+	}
+	h := gw.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bindu/stats", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/bindu/stats = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		OK         bool                 `json:"ok"`
+		BinduSQLOK bool                 `json:"bindu_sql_ok"`
+		Stats      BinduProcessingStats `json:"stats"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || !resp.BinduSQLOK {
+		t.Fatalf("expected ok=true bindu_sql_ok=true, got %+v", resp)
+	}
+	if resp.Stats.Window5mTotal != 200 || resp.Stats.Window1hTotal != 2400 || resp.Stats.ActiveTypes5m != 2 {
+		t.Fatalf("unexpected totals: %+v", resp.Stats)
+	}
+	if resp.Stats.RatePerMin != 40.0 {
+		t.Fatalf("expected rate_per_min=40.0, got %v", resp.Stats.RatePerMin)
+	}
+	if resp.Stats.AvgLatencyMs != 14.5 {
+		t.Fatalf("expected weighted avg_latency_ms=14.5, got %v", resp.Stats.AvgLatencyMs)
+	}
+	if len(resp.Stats.ByType) != 2 || resp.Stats.Cached {
+		t.Fatalf("unexpected by_type or cached flag: %+v", resp.Stats)
+	}
+
+	// Second call should hit cache without another SQL query
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/bindu/stats", nil))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("second GET /api/v1/bindu/stats = %d", rec2.Code)
+	}
+	var resp2 struct {
+		Stats BinduProcessingStats `json:"stats"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp2); err != nil {
+		t.Fatal(err)
+	}
+	if !resp2.Stats.Cached || sqlCalls != 1 {
+		t.Fatalf("expected cached=true and sqlCalls=1, got cached=%v sqlCalls=%d", resp2.Stats.Cached, sqlCalls)
+	}
+
+	// POST is rejected
+	recPost := httptest.NewRecorder()
+	h.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, "/api/v1/bindu/stats", nil))
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /api/v1/bindu/stats = %d, want 405", recPost.Code)
+	}
+
+	roHTML := renderViewerHTML(true)
+	if !strings.Contains(roHTML, `id="binduStatsCard"`) || !strings.Contains(roHTML, `id="binduThroughputBadge"`) || !strings.Contains(roHTML, `id="binduNewsTicker"`) {
+		t.Fatalf("expected binduStatsCard, binduThroughputBadge, and binduNewsTicker in viewer HTML")
+	}
+
+	// Verify SignalFlowSummary rows merge seamlessly into stats without distinction
+	summarySQL := BuildSignalFlowSummarySQL()
+	if !strings.Contains(summarySQL, `'SignalFlowSummary'`) || strings.Contains(summarySQL, `datetime(`) {
+		t.Fatalf("unexpected SignalFlowSummary SQL: %s", summarySQL)
+	}
+	now := time.Now().UTC()
+	merged := decodeBinduProcessingStats([]map[string]any{
+		{"msg_type": "BusVehicleTwin", "count_5m": 10, "count_1h": 100, "avg_latency_ms": 10.0, "last_seen": now.Format(time.RFC3339)},
+	})
+	mergeSignalFlowSummaryRows(&merged, []map[string]any{
+		{
+			"arrive_time": now.Add(-1 * time.Minute).Format(time.RFC3339),
+			"counts_json": `{"RawBusTelemetry":25,"TransitPollTrigger":3}`,
+		},
+		{
+			"arrive_time": now.Add(-20 * time.Minute).Format(time.RFC3339),
+			"counts_json": `{"RawBusTelemetry":50}`,
+		},
+	}, now)
+	if merged.Window5mTotal != 38 || merged.Window1hTotal != 178 || merged.ActiveTypes5m != 3 {
+		t.Fatalf("expected merged totals 38/178/3, got %+v", merged)
 	}
 }

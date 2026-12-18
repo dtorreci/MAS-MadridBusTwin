@@ -44,7 +44,7 @@ const viewerHTML = `<!doctype html>
 <title>MAS-MadridBusTwin · 3D Digital Twin</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/maplibre-gl.css" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<link rel="stylesheet" href="/static/app.css?v=2.0.13">
+<link rel="stylesheet" href="/static/app.css?v=2.0.18">
 </head>
 <body>
 <div id="map"></div>
@@ -84,6 +84,7 @@ const viewerHTML = `<!doctype html>
         <span id="ledgerBadge" class="badge b-warn">SCHEDULE FALLBACK</span>
         <span id="cameraModeBadge" class="badge b-ok">FREE_ORBIT</span>
         <span id="countsBadge" class="badge">0 buses · 0 3D</span>
+        <span id="binduThroughputBadge" class="badge b-acc">Bindu: -- msg/min</span>
       </div>
     </div>
   </div>
@@ -99,6 +100,13 @@ const viewerHTML = `<!doctype html>
     </select>
   </div>
 </header>
+
+<div id="binduNewsTicker" class="bindu-ticker" style="display:none" aria-live="off">
+  <span class="bindu-ticker-badge"><span class="bindu-ticker-dot"></span>BINDU LIVE</span>
+  <div class="bindu-ticker-viewport">
+    <div id="binduTickerTrack" class="bindu-ticker-track"></div>
+  </div>
+</div>
 
 <div id="layersPopover" class="popover layers-popover" style="display:none">
   <div class="popover-hdr">
@@ -205,6 +213,7 @@ const viewerHTML = `<!doctype html>
       <div class="scroll">
         <div id="mlMetricsBadge" class="ml-observatory-card" style="display:none"></div>
         <div id="trafficSummaryBox" class="traffic-summary-card"></div>
+        <div id="binduStatsCard" class="bindu-stats-card" style="display:none"></div>
       </div>
     </section>
 
@@ -321,7 +330,7 @@ const viewerHTML = `<!doctype html>
 
 <script src="/static/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
 <script src="/static/deck.gl.min.js" integrity="sha384-Vr15y1r5cZ83amAjUB8zTA39xVjYBmxu/q5yF+gyhKdcf73hnNmOA1FkvIZGqLmX" crossorigin="anonymous"></script>
-<script src="/static/app.js?v=2.0.16"></script>
+<script src="/static/app.js?v=2.0.21"></script>
 </body>
 </html>
 `

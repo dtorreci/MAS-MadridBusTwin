@@ -125,6 +125,14 @@ const I18N = {
     traffic_inc_lbl: 'Incidencias',
     traffic_top_hdr: 'Corredores más congestionados',
     traffic_no_data: 'Esperando datos BPR...',
+    bindu_stats_hdr: 'Bindu Ledger · Tiempo Real',
+    bindu_rate_lbl: 'msg/min (5m)',
+    bindu_5m_lbl: 'Últimos 5m',
+    bindu_1h_lbl: 'Última 1h',
+    bindu_lat_lbl: 'Latencia media',
+    bindu_types_lbl: 'Tipos activos (5m)',
+    bindu_by_type_hdr: 'Flujo por tipo de mensaje',
+    bindu_no_data: 'Sin mensajes recientes en el ledger.',
     bus_stepper_hdr: 'Secuencia de paradas',
     tour_btn: '? Guía',
     tour_prev: 'Anterior',
@@ -258,6 +266,14 @@ const I18N = {
     traffic_inc_lbl: 'Incidents',
     traffic_top_hdr: 'Most congested corridors',
     traffic_no_data: 'Waiting for BPR data...',
+    bindu_stats_hdr: 'Bindu Ledger · Live Stream',
+    bindu_rate_lbl: 'msg/min (5m)',
+    bindu_5m_lbl: 'Last 5m',
+    bindu_1h_lbl: 'Last 1h',
+    bindu_lat_lbl: 'Avg latency',
+    bindu_types_lbl: 'Active types (5m)',
+    bindu_by_type_hdr: 'Throughput by message type',
+    bindu_no_data: 'No recent messages in ledger.',
     bus_stepper_hdr: 'Stop sequence',
     tour_btn: '? Tour',
     tour_prev: 'Previous',
@@ -299,6 +315,7 @@ const state = {
   activeAlertModalItem: null,
   highlightedAlertPoint: null,
   mlMetrics: null,
+  binduStats: null,
   showCatastroLayer: true,
   showTrafficLayer: true,
   showRoutesLayer: true,
@@ -347,6 +364,8 @@ function setLang(lang) {
   renderFollowedBusCard();
   renderSavedStops();
   renderAlerts();
+  renderBinduStats();
+  renderBinduTicker();
 }
 
 function setCameraMode(mode) {
@@ -444,6 +463,7 @@ function renderBadges() {
   if (cntEl) cntEl.textContent = summaryText;
   const pillSummary = document.getElementById('statusPillSummary');
   if (pillSummary) pillSummary.textContent = summaryText;
+  renderBinduStatusBadge();
   const dot = document.getElementById('livePulseDot');
   if (dot) {
     const live = state.telemetryMode === 'LIVE_EMT_API' || state.ledgerBacked;
@@ -2059,7 +2079,172 @@ async function fetchMLMetrics() {
     if (!data || !data.ok) return;
     state.mlMetrics = data.metrics || null;
     renderMLMetrics();
+    renderBinduTicker();
   } catch (_) {}
+}
+
+function renderBinduStatusBadge() {
+  const bEl = document.getElementById('binduThroughputBadge');
+  if (!bEl) return;
+  const bs = state.binduStats;
+  if (!bs || !bs.bindu_sql_ok) {
+    bEl.textContent = 'Bindu: -- msg/min';
+    bEl.className = 'badge b-warn';
+    return;
+  }
+  const rate = Number(bs.rate_per_min || 0).toFixed(1);
+  const lat = Number(bs.avg_latency_ms || 0).toFixed(0);
+  bEl.textContent = 'Bindu: ' + rate + ' msg/min · ' + lat + ' ms';
+  bEl.className = 'badge ' + (Number(bs.window_5m_total || 0) > 0 ? 'b-ok' : 'b-acc');
+}
+
+async function fetchBinduStats() {
+  try {
+    const res = await fetch('/api/v1/bindu/stats');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.stats) return;
+    state.binduStats = Object.assign({ bindu_sql_ok: Boolean(data.bindu_sql_ok) }, data.stats);
+    renderBinduStatusBadge();
+    renderBinduStats();
+    renderBinduTicker();
+  } catch (_) {}
+}
+
+function formatRelativeAge(isoStr) {
+  if (!isoStr) return '--';
+  const ms = Date.parse(isoStr);
+  if (!Number.isFinite(ms)) return '--';
+  const sec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.round(sec / 60) + 'm';
+  return Math.round(sec / 3600) + 'h';
+}
+
+function renderBinduStats() {
+  const box = document.getElementById('binduStatsCard');
+  if (!box) return;
+  const bs = state.binduStats;
+  if (!bs) {
+    box.style.display = 'none';
+    return;
+  }
+  const byType = Array.isArray(bs.by_type) ? bs.by_type : [];
+  const max1h = byType.reduce((acc, item) => Math.max(acc, Number(item.count_1h || 0)), 1);
+  const rateStr = Number(bs.rate_per_min || 0).toFixed(1);
+  const latStr = Number(bs.avg_latency_ms || 0).toFixed(1) + ' ms';
+  const activeTypes = Number(bs.active_types_5m || 0) + ' / ' + Number(bs.configured_types || 0);
+
+  box.innerHTML =
+    '<div class="ml-phase-row">' +
+      '<span class="ml-phase">' + esc(t('bindu_stats_hdr')) + '</span>' +
+      '<span class="badge ' + (bs.bindu_sql_ok ? 'b-ok' : 'b-warn') + ' tnum">' + esc(rateStr) + ' ' + esc(t('bindu_rate_lbl')) + '</span>' +
+    '</div>' +
+    '<div class="kpi-grid">' +
+      '<div class="kpi-tile"><span>' + esc(t('bindu_5m_lbl')) + '</span><b class="tnum">' + Number(bs.window_5m_total || 0) + '</b></div>' +
+      '<div class="kpi-tile"><span>' + esc(t('bindu_1h_lbl')) + '</span><b class="tnum">' + Number(bs.window_1h_total || 0) + '</b></div>' +
+      '<div class="kpi-tile"><span>' + esc(t('bindu_lat_lbl')) + '</span><b class="tnum">' + esc(latStr) + '</b></div>' +
+      '<div class="kpi-tile"><span>' + esc(t('bindu_types_lbl')) + '</span><b class="tnum">' + esc(activeTypes) + '</b></div>' +
+    '</div>' +
+    (byType.length
+      ? '<div class="kpi-hdr" style="margin-top:8px"><span>' + esc(t('bindu_by_type_hdr')) + '</span></div>' +
+        '<div class="bindu-type-list">' +
+          byType.slice(0, 8).map(item => {
+            const c5 = Number(item.count_5m || 0);
+            const c1h = Number(item.count_1h || 0);
+            const lat = Number(item.avg_latency_ms || 0);
+            const pct = Math.max(4, Math.min(100, Math.round((c1h / max1h) * 100)));
+            return '<div class="bindu-type-row">' +
+              '<span class="bindu-type-name" title="' + esc(item.type) + '">' + esc(item.type) + '</span>' +
+              '<span class="bindu-type-meta">' +
+                '<b>' + c5 + '</b>/5m · ' + c1h + '/1h' +
+                (lat > 0 ? (' · ' + lat.toFixed(0) + 'ms') : '') +
+                ' · ' + esc(formatRelativeAge(item.last_seen)) +
+              '</span>' +
+              '<div class="bindu-type-bar-wrap"><div class="bindu-type-bar-fill" style="width:' + pct + '%"></div></div>' +
+            '</div>';
+          }).join('') +
+        '</div>'
+      : '<div style="color:var(--dim);font-size:11px;margin-top:6px">' + esc(t('bindu_no_data')) + '</div>');
+  box.style.display = 'block';
+}
+
+function renderBinduTicker() {
+  const ticker = document.getElementById('binduNewsTicker');
+  const track = document.getElementById('binduTickerTrack');
+  if (!ticker || !track) return;
+  const bs = state.binduStats;
+  const ml = state.mlMetrics;
+  if (!bs && !ml) {
+    ticker.style.display = 'none';
+    return;
+  }
+  const isEn = state.lang === 'en';
+  const segments = [];
+
+  if (bs) {
+    const rateStr = Number(bs.rate_per_min || 0).toFixed(1);
+    const latStr = Number(bs.avg_latency_ms || 0).toFixed(1);
+    const c5 = Number(bs.window_5m_total || 0);
+    const c1h = Number(bs.window_1h_total || 0);
+    const act = Number(bs.active_types_5m || 0);
+    const cfg = Number(bs.configured_types || 0);
+
+    segments.push(
+      '<b>' + esc(rateStr) + ' msg/min</b>',
+      (isEn ? '5m: ' : 'Últ. 5m: ') + '<b>' + c5 + '</b> · 1h: <b>' + c1h + '</b>',
+      (isEn ? 'Avg latency: ' : 'Latencia media: ') + '<b>' + esc(latStr) + ' ms</b>',
+      (isEn ? 'Active types: ' : 'Tipos activos: ') + '<b>' + act + '/' + cfg + '</b>'
+    );
+
+    const byType = Array.isArray(bs.by_type) ? bs.by_type : [];
+    byType.slice(0, 5).forEach(item => {
+      const tc5 = Number(item.count_5m || 0);
+      const tc1h = Number(item.count_1h || 0);
+      const tLat = Number(item.avg_latency_ms || 0);
+      segments.push(
+        '<b>' + esc(item.type) + '</b> ' + tc5 + '/5m · ' + tc1h + '/1h' +
+        (tLat > 0 ? (' (' + tLat.toFixed(0) + ' ms)') : '')
+      );
+    });
+  }
+
+  if (ml) {
+    const phaseLabel = ml.training_phase === 'pure_real' ? 'real' : (ml.training_phase === 'hybrid' ? 'hybrid' : 'prior');
+    const trees = Number(ml.tree_count || 35);
+    const feats = Number(ml.feature_count || 19);
+    const obs = Number(ml.real_observations_count || 0);
+    const bprMae = Number(ml.bpr_only_mae_sec || 0);
+    const gbdtMae = Number(ml.gbdt_mae_sec || 0);
+    const imp = Number(ml.mae_improvement_pct || 0);
+    const impStr = (imp >= 0 ? '+' : '') + imp.toFixed(1) + '%';
+
+    segments.push(
+      'ML GBDT: <b>' + esc(phaseLabel) + '</b> (' + trees + ' ' + (isEn ? 'trees' : 'árboles') + ' · ' + feats + ' feat)'
+    );
+    if (Number(ml.validation_samples || 0) > 0) {
+      segments.push(
+        'ML MAE: <b>' + gbdtMae.toFixed(1) + 's</b> vs BPR ' + bprMae.toFixed(1) + 's (<b>' + esc(impStr) + '</b>)'
+      );
+    }
+    segments.push(
+      (isEn ? 'ML real obs: ' : 'ML obs. reales: ') + '<b>' + obs + '/200</b>'
+    );
+  }
+
+  const ctaHtml =
+    '<a class="bindu-ticker-cta" href="https://github.com/carloarteaga/bindu-mas-docs/releases" target="_blank" rel="noopener noreferrer" title="Try Bindu — Releases">⚡ Try Bindu ↗</a>';
+
+  const parts = [];
+  segments.forEach((seg, idx) => {
+    if (idx % 4 === 0) {
+      parts.push(ctaHtml);
+    }
+    parts.push('<span class="bindu-ticker-item">' + seg + '</span>');
+  });
+  const stripHtml = parts.join('<span class="bindu-ticker-sep">•</span>') + '<span class="bindu-ticker-sep">•</span>';
+  track.innerHTML = stripHtml + stripHtml;
+  ticker.style.display = 'flex';
 }
 
 function renderMLMetrics() {
@@ -2774,12 +2959,14 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchTrafficCorridors();
   fetchTrafficState();
   fetchMLMetrics();
+  fetchBinduStats();
   fetchAIStatus();
   fetchSavedStops().then(() => fetchTwinState());
   fetchBuildingsForViewport();
   setInterval(fetchTwinState, 3000);
   setInterval(fetchTrafficState, 15000);
   setInterval(fetchMLMetrics, 30000);
+  setInterval(fetchBinduStats, 15000);
   setInterval(stepClientInterpolation, MOTION_FRAME_MS);
   if (localStorage.getItem('madridbus_tour_dismissed') !== '1') {
     setTimeout(() => openTour(0), 900);

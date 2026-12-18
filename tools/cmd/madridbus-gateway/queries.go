@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"madridbus-tools/pkg/twinstate"
 )
@@ -706,5 +708,215 @@ func decodeMLModelMetricsRows(rows []map[string]any) *MLModelMetricsState {
 		DwellFeatureEnabled:   asInt(r["dwell_feature_enabled"]) != 0,
 		TrainedAtUTC:          asString(r["trained_at_utc"]),
 		Source:                "bindu_sql",
+	}
+}
+
+type BinduTypeProcessingStat struct {
+	Type         string  `json:"type"`
+	Count5m      int     `json:"count_5m"`
+	Count1h      int     `json:"count_1h"`
+	AvgLatencyMs float64 `json:"avg_latency_ms"`
+	LastSeen     string  `json:"last_seen"`
+}
+
+type BinduProcessingStats struct {
+	Window5mTotal   int                       `json:"window_5m_total"`
+	Window1hTotal   int                       `json:"window_1h_total"`
+	RatePerMin      float64                   `json:"rate_per_min"`
+	AvgLatencyMs    float64                   `json:"avg_latency_ms"`
+	ActiveTypes5m   int                       `json:"active_types_5m"`
+	ConfiguredTypes int                       `json:"configured_types"`
+	LastArriveAt    string                    `json:"last_arrive_at"`
+	ByType          []BinduTypeProcessingStat `json:"by_type"`
+	Cached          bool                      `json:"cached,omitempty"`
+}
+
+var madridBusMessageTypes = []string{
+	"BusVehicleTwin",
+	"BusStopArrival",
+	"BusVehicleTripStats",
+	"TransitAlertEvent",
+	"CorridorTrafficState",
+	"BusDelayPrediction",
+	"BusDelayAlert",
+	"BusDelayAdvisory",
+	"BusQueryRequest",
+	"BusQueryReply",
+	"MLModelMetrics",
+	"BatchIngestionRun",
+	"SendWhatsAppResult",
+	"BusLineCatalog",
+	"RawBusTelemetry",
+	"RawStopArrival",
+	"TrafficSensorSnapshot",
+	"TransitPollTrigger",
+	"TrafficPollTrigger",
+	"EMTSessionToken",
+}
+
+// BuildBinduProcessingStatsSQL queries real-time message throughput and ledger
+// ingress latency for MAS-MadridBusTwin message types over the last 1h / 5m.
+func BuildBinduProcessingStatsSQL() string {
+	quoted := make([]string, 0, len(madridBusMessageTypes))
+	for _, tp := range madridBusMessageTypes {
+		quoted = append(quoted, "'"+tp+"'")
+	}
+	return fmt.Sprintf(`SELECT
+  "$type" AS msg_type,
+  SUM(CASE WHEN "$arriveTime" >= strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '-5 minutes') THEN 1 ELSE 0 END) AS count_5m,
+  COUNT(*) AS count_1h,
+  COALESCE(ROUND(AVG(CASE
+    WHEN "$arriveTime" >= strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '-5 minutes')
+      AND "$when" != '' AND "$arriveTime" != ''
+      AND julianday("$arriveTime") >= julianday("$when")
+    THEN (julianday("$arriveTime") - julianday("$when")) * 86400000.0
+  END), 1), 0.0) AS avg_latency_ms,
+  MAX("$arriveTime") AS last_seen
+FROM v_messages
+WHERE "$type" IN (%s)
+  AND "$arriveTime" >= strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '-1 hour')
+GROUP BY "$type"
+ORDER BY count_5m DESC, count_1h DESC
+LIMIT 30`, strings.Join(quoted, ", "))
+}
+
+func decodeBinduProcessingStats(rows []map[string]any) BinduProcessingStats {
+	stats := BinduProcessingStats{
+		ConfiguredTypes: len(madridBusMessageTypes),
+		ByType:          make([]BinduTypeProcessingStat, 0, len(rows)),
+	}
+	var weightedLatSum float64
+	var weightedLatCnt int
+	for _, r := range rows {
+		tp := asString(r["msg_type"])
+		if tp == "" {
+			continue
+		}
+		c5 := asInt(r["count_5m"])
+		c1h := asInt(r["count_1h"])
+		lat := asFloat(r["avg_latency_ms"])
+		if lat < 0 {
+			lat = 0
+		}
+		lastSeen := asString(r["last_seen"])
+		stats.Window5mTotal += c5
+		stats.Window1hTotal += c1h
+		if c5 > 0 {
+			stats.ActiveTypes5m++
+			if lat > 0 {
+				weightedLatSum += lat * float64(c5)
+				weightedLatCnt += c5
+			}
+		}
+		if lastSeen > stats.LastArriveAt {
+			stats.LastArriveAt = lastSeen
+		}
+		stats.ByType = append(stats.ByType, BinduTypeProcessingStat{
+			Type:         tp,
+			Count5m:      c5,
+			Count1h:      c1h,
+			AvgLatencyMs: lat,
+			LastSeen:     lastSeen,
+		})
+	}
+	if stats.Window5mTotal > 0 {
+		stats.RatePerMin = float64(int(float64(stats.Window5mTotal)/5.0*10+0.5)) / 10.0
+	}
+	if weightedLatCnt > 0 {
+		stats.AvgLatencyMs = float64(int((weightedLatSum/float64(weightedLatCnt))*10+0.5)) / 10.0
+	}
+	return stats
+}
+
+// BuildSignalFlowSummarySQL queries bounded periodic summaries of in-memory
+// (persist: false) signals emitted by BPR plugins over the last hour.
+func BuildSignalFlowSummarySQL() string {
+	return `SELECT "$arriveTime" AS arrive_time, counts_json
+FROM v_messages
+WHERE "$type" = 'SignalFlowSummary'
+  AND "$arriveTime" >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')
+ORDER BY "$arriveTime" DESC
+LIMIT 100`
+}
+
+func mergeSignalFlowSummaryRows(stats *BinduProcessingStats, rows []map[string]any, now time.Time) {
+	if stats == nil || len(rows) == 0 {
+		return
+	}
+	cutoff5m := now.UTC().Add(-5 * time.Minute)
+	byType := make(map[string]*BinduTypeProcessingStat, len(stats.ByType)+8)
+	for i := range stats.ByType {
+		st := stats.ByType[i]
+		byType[st.Type] = &st
+	}
+
+	for _, r := range rows {
+		rawCounts := asString(r["counts_json"])
+		if rawCounts == "" {
+			continue
+		}
+		var counts map[string]int
+		if err := json.Unmarshal([]byte(rawCounts), &counts); err != nil || len(counts) == 0 {
+			continue
+		}
+		arriveStr := asString(r["arrive_time"])
+		if arriveStr == "" {
+			arriveStr = asString(r["$arriveTime"])
+		}
+		in5m := false
+		if arriveTS, err := time.Parse(time.RFC3339Nano, arriveStr); err == nil {
+			in5m = !arriveTS.Before(cutoff5m)
+		} else if arriveTS, err := time.Parse(time.RFC3339, arriveStr); err == nil {
+			in5m = !arriveTS.Before(cutoff5m)
+		}
+		if arriveStr > stats.LastArriveAt {
+			stats.LastArriveAt = arriveStr
+		}
+		for msgType, cnt := range counts {
+			if msgType == "" || cnt <= 0 {
+				continue
+			}
+			st, exists := byType[msgType]
+			if !exists {
+				st = &BinduTypeProcessingStat{Type: msgType}
+				byType[msgType] = st
+			}
+			st.Count1h += cnt
+			if in5m {
+				st.Count5m += cnt
+			}
+			if arriveStr > st.LastSeen {
+				st.LastSeen = arriveStr
+			}
+		}
+	}
+
+	merged := make([]BinduTypeProcessingStat, 0, len(byType))
+	var w5, w1h, active5m int
+	for _, st := range byType {
+		w5 += st.Count5m
+		w1h += st.Count1h
+		if st.Count5m > 0 {
+			active5m++
+		}
+		merged = append(merged, *st)
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].Count5m != merged[j].Count5m {
+			return merged[i].Count5m > merged[j].Count5m
+		}
+		if merged[i].Count1h != merged[j].Count1h {
+			return merged[i].Count1h > merged[j].Count1h
+		}
+		return merged[i].Type < merged[j].Type
+	})
+	stats.ByType = merged
+	stats.Window5mTotal = w5
+	stats.Window1hTotal = w1h
+	stats.ActiveTypes5m = active5m
+	if w5 > 0 {
+		stats.RatePerMin = float64(int(float64(w5)/5.0*10+0.5)) / 10.0
+	} else {
+		stats.RatePerMin = 0
 	}
 }
