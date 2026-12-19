@@ -1344,11 +1344,11 @@ body.right-collapsed .map-nav-dock {
   height: 28px;
   display: flex;
   align-items: center;
-  background: rgba(7, 11, 20, 0.88);
+  background: rgba(7, 11, 20, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.28);
   border-radius: 999px;
   overflow: hidden;
-  backdrop-filter: blur(10px);
+  contain: layout paint;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
 }
 .bindu-ticker-badge {
@@ -1385,7 +1385,8 @@ body.right-collapsed .map-nav-dock {
   align-items: center;
   white-space: nowrap;
   will-change: transform;
-  animation: binduTickerScroll 75s linear infinite;
+  backface-visibility: hidden;
+  animation: binduTickerScroll var(--ticker-dur, 72s) linear infinite;
 }
 .bindu-ticker-track:has(.bindu-ticker-cta:hover) {
   animation-play-state: paused;
@@ -1431,8 +1432,8 @@ body.right-collapsed .map-nav-dock {
   box-shadow: 0 0 14px rgba(251, 191, 36, 0.45);
 }
 @keyframes binduTickerScroll {
-  0% { transform: translateX(0); }
-  100% { transform: translateX(-50%); }
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(var(--ticker-shift, -50%), 0, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bindu-ticker-track {

@@ -2100,7 +2100,7 @@ function renderBinduStatusBadge() {
 
 async function fetchBinduStats() {
   try {
-    const res = await fetch('/api/v1/bindu/stats');
+    const res = await fetch('/api/v1/bindu/stats', { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     if (!data || !data.stats) return;
@@ -2243,8 +2243,18 @@ function renderBinduTicker() {
     parts.push('<span class="bindu-ticker-item">' + seg + '</span>');
   });
   const stripHtml = parts.join('<span class="bindu-ticker-sep">•</span>') + '<span class="bindu-ticker-sep">•</span>';
-  track.innerHTML = stripHtml + stripHtml;
+  const fullHtml = stripHtml + stripHtml;
+  if (track.dataset.lastHtml !== fullHtml) {
+    track.dataset.lastHtml = fullHtml;
+    track.innerHTML = fullHtml;
+  }
   ticker.style.display = 'flex';
+  const half = Math.round(track.scrollWidth / 2);
+  if (half > 0 && track.dataset.half !== String(half)) {
+    track.dataset.half = String(half);
+    track.style.setProperty('--ticker-shift', '-' + half + 'px');
+    track.style.setProperty('--ticker-dur', Math.max(20, half / 36).toFixed(1) + 's');
+  }
 }
 
 function renderMLMetrics() {
@@ -2966,7 +2976,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setInterval(fetchTwinState, 3000);
   setInterval(fetchTrafficState, 15000);
   setInterval(fetchMLMetrics, 30000);
-  setInterval(fetchBinduStats, 15000);
+  setInterval(fetchBinduStats, 10000);
   setInterval(stepClientInterpolation, MOTION_FRAME_MS);
   if (localStorage.getItem('madridbus_tour_dismissed') !== '1') {
     setTimeout(() => openTour(0), 900);

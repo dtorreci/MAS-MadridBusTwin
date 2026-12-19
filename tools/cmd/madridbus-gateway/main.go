@@ -1090,7 +1090,7 @@ func main() {
 		BinduUser:      binduUser,
 		Cooldown:           30 * time.Second,
 		SnapshotCacheTTL:   3 * time.Second,
-		BinduStatsCacheTTL: 15 * time.Second,
+		BinduStatsCacheTTL: 5 * time.Second,
 		PublicReadOnly:     *publicReadOnly,
 	}
 	srv.SetAIEnabled(*aiEnabled)
