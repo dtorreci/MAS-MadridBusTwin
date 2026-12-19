@@ -2249,6 +2249,7 @@ function renderBinduTicker() {
     track.innerHTML = fullHtml;
   }
   ticker.style.display = 'flex';
+  syncTickerMobileTop();
   const half = Math.round(track.scrollWidth / 2);
   if (half > 0 && track.dataset.half !== String(half)) {
     track.dataset.half = String(half);
@@ -2256,6 +2257,22 @@ function renderBinduTicker() {
     track.style.setProperty('--ticker-dur', Math.max(20, half / 36).toFixed(1) + 's');
   }
 }
+
+function syncTickerMobileTop() {
+  const ticker = document.getElementById('binduNewsTicker');
+  if (!ticker) return;
+  if (window.innerWidth > 900) {
+    ticker.style.removeProperty('--ticker-mobile-top');
+    return;
+  }
+  const topbar = document.querySelector('.topbar');
+  if (!topbar) return;
+  const rect = topbar.getBoundingClientRect();
+  if (rect.bottom > 0) {
+    ticker.style.setProperty('--ticker-mobile-top', Math.round(rect.bottom + 6) + 'px');
+  }
+}
+window.addEventListener('resize', syncTickerMobileTop);
 
 function renderMLMetrics() {
   const el = document.getElementById('mlMetricsBadge');

@@ -1125,17 +1125,18 @@ body.right-collapsed .map-nav-dock {
   }
   .attrib {
     bottom: calc(62px + env(safe-area-inset-bottom));
-    max-width: calc(100vw - 16px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  body:not(.mobile-sheet-collapsed) .attrib { display: none; }
-  .bindu-ticker {
-    top: calc(102px + env(safe-area-inset-top));
-    bottom: auto;
     width: calc(100vw - 16px);
     max-width: calc(100vw - 16px);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    border-radius: 12px;
+    padding: 4px 10px;
+    font-size: 9.5px;
+    overflow: visible;
+    text-overflow: clip;
   }
+  body:not(.mobile-sheet-collapsed) .attrib { display: none; }
   .map-nav-dock { display: none; }
 }
 
@@ -1442,5 +1443,13 @@ body.right-collapsed .map-nav-dock {
   .bindu-ticker-viewport {
     overflow-x: auto;
     scrollbar-width: none;
+  }
+}
+@media (max-width: 900px) {
+  .bindu-ticker {
+    top: var(--ticker-mobile-top, calc(98px + env(safe-area-inset-top)));
+    bottom: auto;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
   }
 }
